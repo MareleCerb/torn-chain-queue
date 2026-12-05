@@ -10,98 +10,8 @@ const out = (...a) => console.log(...a);
 let failures = 0;
 const check = (ok, label) => { out((ok ? "PASS " : "FAIL ") + label); if (!ok) failures++; };
 
-// Fake Tampermonkey: GM_* functions. Requests go out from Node (like a real extension), so page CORS does not apply.
-// Fake sound device: counts every tone the script plays (frequency of each tone in window.__tones).
-const FAKE_AUDIO = `
-  window.__tones = [];
-  window.AudioContext = class {
-    constructor() { this.state = "suspended"; this.currentTime = 0; this.destination = {}; }
-    resume() { this.state = "running"; return Promise.resolve(); }
-    createOscillator() {
-      const o = { type: "", f: 0, connect() {}, stop() {} };
-      o.frequency = { setValueAtTime: (f) => { o.f = f; } };
-      o.start = () => window.__tones.push(o.f);
-      return o;
-    }
-    createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
-  };
-`;
-
-const SHIM = (catKey, pda) => `
-  ${catKey ? `localStorage.setItem("cat_api_key_script", ${JSON.stringify(JSON.stringify(catKey))});` : ""}
-  ${pda ? "window.PDA_httpGet = function(){};" : ""}
-  const __gm = {}; window.__gmCount = 0; window.__gmStreams = {};
-  window.GM_getValue = (k, d) => (k in __gm ? __gm[k] : d);
-  window.GM_setValue = (k, v) => { __gm[k] = v; };
-  window.GM_deleteValue = (k) => { delete __gm[k]; };
-  window.GM_registerMenuCommand = () => {};
-  window.GM_xmlhttpRequest = (d) => {
-    window.__gmCount++;
-    const id = Math.random().toString(36).slice(2);
-    if (d.responseType === "stream") {
-      let ctl; const rs = new ReadableStream({ start(c) { ctl = c; } });
-      window.__gmStreams[id] = { ctl, enc: new TextEncoder() };
-      window.gmStream(id, { method: d.method, url: d.url, headers: d.headers });
-      setTimeout(() => d.onloadstart && d.onloadstart({ response: rs }), 0);
-      return { abort() { window.gmAbort(id); try { ctl.close(); } catch (e) {} } };
-    }
-    window.gmFetch({ method: d.method, url: d.url, headers: d.headers, data: d.data }).then(
-      (r) => r.error ? d.onerror && d.onerror() : d.onload && d.onload(r));
-    return { abort() {} };
-  };
-`;
-
-async function newPage(browser, { catKey, pda, html, hash, audio } = {}) {
-  const ctx = await browser.newContext();
-  const page = await ctx.newPage();
-  const aborts = {};
-  // Every message the script sends to /send, for the reader checks.
-  page.sent = [];
-  page.on("console", (m) => { if (/ChainQueue/.test(m.text())) out("   console:", m.text()); });
-  await page.exposeFunction("gmFetch", async (d) => {
-    if (/\/send$/.test(d.url)) { try { page.sent.push(JSON.parse(d.data)); } catch (e) {} }
-    try {
-      const r = await fetch(d.url.replace(WORKER, LOCAL), { method: d.method, headers: d.headers, body: d.data });
-      return { status: r.status, responseText: await r.text() };
-    } catch (e) { return { error: String(e) }; }
-  });
-  await page.exposeFunction("gmAbort", (id) => { aborts[id] && aborts[id].abort(); });
-  await page.exposeFunction("gmStream", async (id, d) => {
-    const ac = new AbortController(); aborts[id] = ac;
-    try {
-      const r = await fetch(d.url.replace(WORKER, LOCAL), { method: d.method, headers: d.headers, signal: ac.signal });
-      const dec = new TextDecoder();
-      for await (const chunk of r.body) {
-        const text = dec.decode(chunk, { stream: true });
-        await page.evaluate(([id, t]) => { const s = window.__gmStreams[id]; s && s.ctl.enqueue(s.enc.encode(t)); }, [id, text]).catch(() => {});
-      }
-      await page.evaluate((id) => { try { window.__gmStreams[id].ctl.close(); } catch (e) {} }, id).catch(() => {});
-    } catch (e) {}
-  });
-  await page.route("https://www.torn.com/**", (route) => route.fulfill({ contentType: "text/html", body: html || PAGE }));
-  await page.addInitScript(SHIM(catKey, pda) + (audio ? FAKE_AUDIO : ""));
-  await page.goto("https://www.torn.com/factions.php?step=your&type=1" + (hash || "#/war/rank"));
-  await page.addScriptTag({ content: SCRIPT });
-  return page;
-}
-
-// What players see, plus the hidden details block (connection, role, readers) used by these checks.
-const text = (page) => page.evaluate(() => {
-  const r = document.querySelector("#chain-queue");
-  if (!r) return "";
-  const d = r.querySelector("#cq-debug");
-  return r.innerText + "\n" + (d ? d.textContent : "");
-});
-const seen = (page) => page.locator("#chain-queue").innerText();
-async function waitText(page, re, ms = 15000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { const t = await text(page).catch(() => ""); if (re.test(t)) return t; await page.waitForTimeout(250); }
-  return await text(page).catch(() => "");
-}
-async function api(path, token, body) {
-  const r = await fetch(LOCAL + path, { method: body ? "POST" : "GET", headers: token ? { Authorization: "Bearer " + token } : {}, body: body && JSON.stringify(body) });
-  return r.json();
-}
+const { makeHarness } = require("./harness.cjs");
+const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log: out });
 
 (async () => {
   // CHROME_PATH: use an already installed Chromium when the Playwright version has no browser of its own.
@@ -123,7 +33,7 @@ async function api(path, token, body) {
   const vis = await seen(p);
   check(!/Connected as|in queue\. Link|Reading:/.test(vis), "connection details are hidden from players");
   check(await p.evaluate(() => document.querySelector("#chain-queue .cq-body").firstElementChild.classList.contains("cq-settings-btn")), "Settings button sits at the top, right under the header");
-  check(/Chain Queue Script v0\.6\.0 built by Hashul \[4514625\] @ The Great Stag/.test(vis), "footer shows the script version");
+  check(/Chain Queue Script v0\.7\.0 built by Hashul \[4514625\] @ The Great Stag/.test(vis), "footer shows the script version");
   check(await p.evaluate(() => !JSON.stringify(window.GM_getValue("cq_session", {})).includes("AAAA")), "API key not stored by Chain Queue");
 
   out("--- 3. live update from another member");
@@ -190,12 +100,12 @@ async function api(path, token, body) {
   await rank.click("text=Accept");
   t = await waitText(rank, /Reading: chain 398/);
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, termed war\./.test(t), "status line shows what the readers see");
-  check(/Chain Queue Script v0\.6\.0 built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown");
+  check(/Chain Queue Script v0\.7\.0 built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
   }), "tagline links to the profile and to The Great Stag");
-  await rank.waitForTimeout(1500);
+  await rank.waitForTimeout(2600); // page facts wait up to 2 s (shareJitterMs) before they are sent
   const types = (pg) => pg.sent.map((m) => m.type);
   const count = (pg, ty) => pg.sent.filter((m) => m.type === ty).length;
   check(count(rank, "chain") === 1 && count(rank, "calls") === 1 && count(rank, "targets") === 1, "first read sends chain, calls and targets once each (" + types(rank).join(",") + ")");
@@ -220,7 +130,7 @@ async function api(path, token, body) {
   await rank.waitForTimeout(4500);
   check(count(rank, "chain") === 0, "a normal countdown sends nothing (" + types(rank).join(",") + ")");
   await rank.evaluate(() => { clearInterval(window.__cd); document.querySelector(".chain-box-timeleft").textContent = "05:00"; });
-  await rank.waitForTimeout(800);
+  await rank.waitForTimeout(2600);
   check(count(rank, "chain") === 1, "timer jump of 3 s or more sends the chain once");
 
   rank.sent.length = 0;
@@ -228,7 +138,7 @@ async function api(path, token, body) {
     const b = document.querySelector('.call-button[data-cached-member-name="LockeCole"]');
     b.setAttribute("data-call-state", "other:Grimmire:aaaaaaaa-1111-2222-3333-444444444444:online");
   });
-  await rank.waitForTimeout(800);
+  await rank.waitForTimeout(2600);
   const callsMsg = rank.sent.find((m) => m.type === "calls");
   check(callsMsg && callsMsg.calls.length === 6 && callsMsg.calls.some((c) => c.caller === "Grimmire" && c.targetId === 3678388), "a new call sends the full call list");
   st = await api("/poll", hashul.token);
@@ -239,7 +149,7 @@ async function api(path, token, body) {
     const s = document.querySelector('li.enemy[data-cat-uid="3678388"] .status');
     s.classList.remove("okay", "ok"); s.classList.add("hospital", "not-ok"); s.textContent = "00:30:00";
   });
-  await rank.waitForTimeout(800);
+  await rank.waitForTimeout(2600);
   const tMsg = rank.sent.find((m) => m.type === "targets");
   check(tMsg && tMsg.targets.length === 1 && tMsg.targets[0].id === 3678388 && tMsg.targets[0].status === "Hospital", "only the enemy that changed is sent");
 
@@ -250,7 +160,7 @@ async function api(path, token, body) {
     box.insertAdjacentHTML("afterbegin", line("Sk8trix", "OynxVale") + line("SomeEnemy", "Hashul"));
     const c = document.querySelector(".chain-box-center-stat"); c.textContent = "399";
   });
-  await rank.waitForTimeout(800);
+  await rank.waitForTimeout(2600);
   const hits = rank.sent.filter((m) => m.type === "hit");
   check(hits.length === 1 && hits[0].hitter === "Sk8trix" && hits[0].n === null && hits[0].target === "OynxVale", "fresh kill feed hit by our member sent, enemy's ignored");
   check(rank.sent.some((m) => m.type === "chain" && m.count === 399), "chain count going up is sent");
@@ -269,7 +179,7 @@ async function api(path, token, body) {
   await cv.click("text=Accept");
   const end = Date.now() + 10000;
   while (Date.now() < end && !cv.sent.some((m) => m.type === "hit")) await cv.waitForTimeout(250);
-  await cv.waitForTimeout(1000);
+  await cv.waitForTimeout(2600); // page facts wait up to 2 s (shareJitterMs)
   check(count(cv, "calls") === 0 && count(cv, "targets") === 0, "chain view sends no calls and no targets (would wipe the list)");
   check(count(cv, "chain") === 1, "chain view still sends the chain box");
   const cvHits = cv.sent.filter((m) => m.type === "hit");
@@ -287,7 +197,7 @@ async function api(path, token, body) {
     setInterval(() => { left -= 1; el.textContent = "0" + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"); }, 1000);
   });
   await cards.click("text=Accept");
-  t = await waitText(cards, /5 in queue/);
+  t = await waitText(cards, /Chain 398[\s\S]*5 in queue/);
   const cardTexts = () => cards.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-card")].map((c) => c.innerText.replace(/\s+/g, " ").trim()));
   let ct = await cardTexts();
   check(ct.length === 8 && /Take a spot/.test(ct[7]), "5 queued: 7 cards (5 filled, 2 open) plus the + slot (" + ct.length + ")");
@@ -469,6 +379,46 @@ async function api(path, token, body) {
   t = await waitText(al, /target abroad/);
   check(/Buddy on OynxVale/.test(t) && /target abroad/.test(t), "target abroad: same target, warning tag");
   await al.locator("#chain-queue").screenshot({ path: "/tmp/cq-8-tags.png" });
+
+  out("--- 14. v0.7.0: usage in Settings, page health warning, no repeat reports, daily limit");
+  // Faction 95000: Watchy (Leader) and Pal (Member), both on the saved player list page.
+  const wy = await newPage(browser, { catKey: "JJJJJJJJJJJJJJJJ", html: FIX("war-rank.html") });
+  await wy.click("text=Accept");
+  await waitText(wy, /Chain 398[\s\S]*5 in queue/);
+  await wy.click("text=Settings");
+  t = await waitText(wy, /Server usage today/);
+  check(/Server requests\s*[\d,]+ \/ 100,000/.test(t) && /Queue room requests/.test(t) && /Storage writes/.test(t), "Settings shows today's server usage against the free plan");
+  check(/Resets at \d\d:\d\d your time/.test(t) && /At this pace/.test(t), "usage: reset time and pace");
+  check((await wy.locator("#chain-queue .cq-uchart .cq-ucol").count()) === 24, "usage: one bar per hour");
+  const used = Number(((t.match(/Queue room requests\s*([\d,]+)/) || [])[1] || "0").replace(/,/g, ""));
+  check(used > 0, "usage counts this faction's requests (" + used + ")");
+  await wy.locator("#chain-queue").screenshot({ path: "/tmp/cq-9-usage.png" });
+  await wy.click("text=Close Settings");
+
+  // CAT's Call buttons disappear (layout change): after 10 s, leaders see a warning.
+  await wy.evaluate(() => document.querySelectorAll(".call-button").forEach((b) => b.remove()));
+  t = await waitText(wy, /can't read/, 20000);
+  check(/Chain Queue can't read: CAT's Call buttons \(seen by Watchy, just now\)/.test(t), "leader sees which page part is missing and who saw it (" + ((t.match(/can't read[^\n]*/) || [""])[0] || t.slice(0, 300)) + ")");
+  check(/5 in queue/.test(t), "the queue is not wiped when the Call buttons disappear");
+  await wy.locator("#chain-queue").screenshot({ path: "/tmp/cq-10-health.png" });
+
+  // A second member whose page has the buttons: skips calls and enemies the worker already knows,
+  // and clears the warning (it was only Watchy's page).
+  const pal = await newPage(browser, { catKey: "KKKKKKKKKKKKKKKK", html: FIX("war-rank.html") });
+  await pal.click("text=Accept");
+  await waitText(pal, /5 in queue/);
+  check(!/can't read/.test(await seen(pal)), "members do not see the warning");
+  t = await waitText(wy, /^(?![\s\S]*can't read)/, 25000);
+  check(!/can't read/.test(t), "warning clears when a member's page has the part");
+  check(count(pal, "calls") === 0 && count(pal, "targets") === 0, "second member skips calls and enemies the worker already knows (" + types(pal).join(",") + ")");
+
+  // Cloudflare's free plan used up: the panel says so and when it comes back.
+  pal.limit = true;
+  await pal.evaluate(() => { const b = document.querySelector('.call-button[data-call-state^="other"]'); b && b.setAttribute("data-call-state", "none:locked"); });
+  t = await waitText(pal, /used up for today/, 15000);
+  check(/free server is used up for today\. It comes back at \d\d:\d\d \(your time\)/.test(t), "daily limit: clear message with the time it comes back");
+  await pal.locator("#chain-queue").screenshot({ path: "/tmp/cq-11-limit.png" });
+  await pal.close();
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");

@@ -8,8 +8,16 @@
 import { DurableObject } from "cloudflare:workers";
 import { CONFIG } from "./config.js";
 import { initialState, reduce, view, roleFor, nextDeadline, cleanName, cleanGrants, withDefaults } from "./rules.js";
+import { tally, usageView } from "./usage.js";
 
 const MAX_BODY = 32 * 1024;
+// Usage counter: kept in memory, saved after this many counts or this long (one storage write each time).
+const USAGE_SAVE_EVERY = 25;
+const USAGE_SAVE_MS = 30000;
+// A save of only lastActivity (nothing else changed) waits this long. It only feeds the 12 h wipe.
+const ACTIVITY_SAVE_MS = 10 * 60 * 1000;
+// Rows Cloudflare bills per write: the row plus its key index.
+const ROWS_PER_SAVE = 2;
 
 export class WarRoom extends DurableObject {
   constructor(ctx, env) {
@@ -24,7 +32,33 @@ export class WarRoom extends DurableObject {
       // Faction of this room (saved at the first login), for the default Full control list.
       this.factionId = this.load("factionId");
       this.grants = withDefaults(this.load("grants"), this.factionId, CONFIG);
+      this.usage = this.load("usage");
+      this.usagePending = 0;
+      this.usageSavedAt = Date.now();
+      this.markSaved();
+      this.alarmAt = await ctx.storage.getAlarm();
     });
+  }
+
+  // ---------- usage count (Settings screen) ----------
+
+  count(add) {
+    const now = Date.now();
+    this.usage = tally(this.usage, now, add);
+    this.usagePending += (add.durable || 0) + (add.writes || 0);
+    if (this.usagePending >= USAGE_SAVE_EVERY || now - this.usageSavedAt > USAGE_SAVE_MS) {
+      this.usage = tally(this.usage, now, { writes: ROWS_PER_SAVE });
+      this.sql.exec("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", "usage", JSON.stringify(this.usage));
+      this.usagePending = 0;
+      this.usageSavedAt = now;
+    }
+  }
+
+  // What was last saved, to skip saves that change nothing.
+  markSaved() {
+    const { lastActivity, ...rest } = this.state;
+    this.savedJson = JSON.stringify(rest);
+    this.savedActivity = lastActivity || 0;
   }
 
   load(key) {
@@ -34,6 +68,7 @@ export class WarRoom extends DurableObject {
 
   save(key, value) {
     this.sql.exec("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", key, JSON.stringify(value));
+    this.count({ writes: ROWS_PER_SAVE });
   }
 
   // Player behind a token, with their role. Null if unknown or expired.
@@ -49,6 +84,8 @@ export class WarRoom extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    // Each call here is one Durable Object request, and one worker request from a member.
+    this.count({ durable: 1, worker: ["/session", "/subscribe", "/send"].includes(url.pathname) ? 1 : 0 });
     switch (url.pathname) {
       case "/session":
         return this.createSession(request);
@@ -77,6 +114,7 @@ export class WarRoom extends DurableObject {
     const exp = now + CONFIG.timings.sessionHours * 3600 * 1000;
     const position = String(body.position || "").slice(0, 40);
     this.sql.exec("INSERT INTO sessions (token, pid, name, position, exp) VALUES (?, ?, ?, ?, ?)", token, body.pid, name, position, exp);
+    this.count({ writes: ROWS_PER_SAVE });
     return json({ ok: true, token, exp, role: roleFor({ name, position }, this.grants, CONFIG) });
   }
 
@@ -99,6 +137,7 @@ export class WarRoom extends DurableObject {
     const me = { ...who, role: roleFor(who, this.grants, CONFIG) };
     const v = view(this.state, me, now, CONFIG);
     if (me.role === "leader") {
+      v.usage = usageView(this.usage, now, CONFIG.freePlan);
       const rows = this.sql.exec("SELECT DISTINCT name, position FROM sessions WHERE exp > ?", now).toArray();
       v.settings = {
         grants: this.grants,
@@ -143,9 +182,14 @@ export class WarRoom extends DurableObject {
   step(ev, me, now) {
     const r = reduce(this.state, ev, { now, player: me, config: CONFIG });
     if (r.error) return r;
-    if (r.state !== this.state) {
-      this.state = r.state;
+    this.state = r.state;
+    // Save only real changes. Most reports change nothing (many members see the same page).
+    const { lastActivity, ...rest } = this.state;
+    const json = JSON.stringify(rest);
+    if (json !== this.savedJson || (lastActivity || 0) - this.savedActivity > ACTIVITY_SAVE_MS) {
       this.save("state", this.state);
+      this.savedJson = json;
+      this.savedActivity = lastActivity || 0;
     }
     if (r.changed) this.broadcast(now);
     this.scheduleAlarm(now);
@@ -162,14 +206,25 @@ export class WarRoom extends DurableObject {
     }
   }
 
+  // Each setAlarm is one billed storage write: only touch the alarm when its time changes.
   scheduleAlarm(now) {
-    const at = nextDeadline(this.state, now, CONFIG);
-    if (at == null) this.ctx.storage.deleteAlarm();
-    else this.ctx.storage.setAlarm(Math.max(at, now + 50));
+    const next = nextDeadline(this.state, now, CONFIG);
+    const at = next == null ? null : Math.max(next, now + 50);
+    const pending = this.alarmAt != null && this.alarmAt > now ? this.alarmAt : null;
+    if (at === pending) return;
+    if (at == null) {
+      if (pending != null) this.ctx.storage.deleteAlarm();
+    } else {
+      this.ctx.storage.setAlarm(at);
+      this.count({ writes: 1 });
+    }
+    this.alarmAt = at;
   }
 
   // Grace end, hit wait, alert phase or idle wipe.
   async alarm() {
+    this.count({ durable: 1 });
+    this.alarmAt = null;
     this.step({ type: "tick" }, null, Date.now());
   }
 

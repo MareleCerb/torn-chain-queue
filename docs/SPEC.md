@@ -30,7 +30,7 @@ Hospital check (claims only): a member who calls a target in hospital joins at t
 - Leader and Co-leader: full control, and the only ones who open Settings.
 - Full control by name: Leader/Co-leader (and anyone with Full control) can give any player the same powers as a Leader, Settings included. Hashul has it by default in Ethereal Blade, as if a leader had added him, so a leader can remove him.
 - Chain watchers: same queue powers (reorder, add, remove, change any card's target via dropdown of enemy members + Outside), no Settings.
-- Settings: Full control and Chain watchers, both by player name (comma separated). Position groups are no longer used. Sound test buttons (Test beep, Test alarm) that play on that device, even when muted.
+- Settings: Full control and Chain watchers, both by player name (comma separated). Position groups are no longer used. Sound test buttons (Test beep, Test alarm) that play on that device, even when muted. Server usage today (see "Free plan budget").
 
 ## Timing per slot
 
@@ -101,6 +101,9 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Beep at 1:10 | Repeats every 10 s until the hit lands or 0:30 (`beepRepeatSeconds` in config) |
 | Sound at 0:30 | One alarm for everyone who has not muted |
 | Nobody queued at 1:10 | "Outside hit needed": everyone hears the repeating beep |
+| Server usage (2026-12-06) | Leaders see today's Cloudflare usage in Settings: three bars (server requests, queue room requests, storage writes) against the free plan, one bar per hour, and the pace for the day |
+| Page warning (2026-12-06) | When a member's page is missing a part Chain Queue reads, Leaders and Chain watchers see "Chain Queue can't read: ..." with who saw it. Members do not see it |
+| Daily limit (2026-12-06) | If the free plan runs out, every panel says so and shows when it comes back (00:00 UTC, in the member's own time) |
 
 ## Card styles
 
@@ -176,8 +179,31 @@ Hit detection layers (merged by the worker, deduplicated by chain number):
 - `hit` from Recent attacks: only rows whose hitter's faction is ours. Numbered rows down to 2 below the chain count. `--` rows with negative respect from the last 90 s are sent as `result: "lost"`.
 - Every message is sent once per member. Full picture resent after each reconnect and every 10 min.
 - The connection and reader details ("Connected as ...", "Reading: chain 398, 5 calls, 20 enemies, ...") are kept in a hidden block in the panel (`#cq-debug`) for the tests. Players do not see them.
+- Page facts (`chain`, `calls`, `targets`, `hit`) wait a random 0 to 2 s, then go out only if the last state's `seen` says the worker does not have them yet (see "Free plan budget").
+- Full picture resent after a new connection: each desktop stream (every 10 min), the first long-poll after an error. Not after every long-poll.
+- Page health: on each view the script checks the parts it should find (rank: chain box, Call buttons, enemy list, our members, bonus row, war status bar; chain: chain box, bonus row, Recent attacks once the chain is past 10). A part missing for 10 s (`healthStableSeconds`) is reported once (`health` message). A member whose page has a part the worker flagged clears it right away (at most once a minute). Flagging only happens when a member's own page changes.
 - Hospital rows also send `outIn` (seconds left, from the countdown text). Sent again only when the status changes or the countdown jumps 30 s or more (revive, new hit).
 - Termed flag: read and shown in the status line only (the panel shows in every war).
+
+## Free plan budget (v0.7.0)
+
+Cloudflare free plan, per day, reset at 00:00 UTC: 100,000 worker requests, 100,000 Durable Object requests, 100,000 storage rows written. Over a limit, calls fail until the reset.
+
+Measured with the budget test (`test-e2e/budget.cjs`): 20 members (10 desktop, 10 Torn PDA), one busy war hour (15 hits, 60 enemy status changes, 30 call changes).
+
+| Version | Requests per busy war hour | Busy hours before the daily cap |
+| --- | --- | --- |
+| v0.6.0 | about 27,800 | 3.6 |
+| v0.7.0 | about 3,000 | 33 (a full day of busy war fits) |
+
+How v0.7.0 keeps it low:
+- Torn PDA resends the full page picture only on a new connection, not after every long-poll (that caused a loop: each resend changed the state, which ended every poll, which caused more resends).
+- Page facts (chain box, calls, enemy statuses, hits) wait a random 0 to 2 s (`shareJitterMs`), then each member sends only what the worker does not know yet. Every state carries `seen`, a short summary of what the worker knows. Usually one or two members send each change instead of twenty. A member still sends only when its own page changed, so two members with different pages never bounce.
+- Hit reports carry the key of the line they came from (kill feed line, attack log link). The worker drops repeats.
+- The room saves only real changes (a save of only `lastActivity` waits 10 min) and sets its alarm only when the time changes (each `setAlarm` is a billed write).
+- Each Torn PDA member costs much more than a desktop member: every state change ends their long-poll.
+
+The room counts its own usage per UTC day (in memory, saved every 30 s or 25 counts). `/config` and `/ping` are not counted (no faction attached), so the real number is a little higher. Each kv save is counted as 2 rows (row + key index).
 
 ## Look
 
@@ -195,19 +221,22 @@ Hit detection layers (merged by the worker, deduplicated by chain number):
 | `GET /poll?since=<version>` | Torn PDA | waits up to 50 s, returns the new `state` or `{ type: "idle" }` |
 | `POST /send` | script | one message (below). Answers `{ ok, version }` or `{ ok: false, error }` |
 
+Free plan used up: the worker answers `429 { ok: false, error: "daily_limit" }` (Cloudflare's own page says "error code: 1027"). The script shows the daily limit message and asks again every 5 minutes.
+
 All but `/ping` and `/config` need `Authorization: Bearer <token>`.
 Scripts send `chain` only when the count or bonus changes, or the timer drifts 3 s or more (the worker counts down on its own).
 
 ## Messages
 
-Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `leave`, `admin`, `settings`.
+Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `leave`, `admin`, `settings`, `health`.
 
 | Type | Fields |
 | --- | --- |
 | `calls` | `calls: [{ callId, caller, targetId, targetName }]` (every call on the page) |
 | `chain` | `count, timer` (seconds), `nextBonus, claimer` |
 | `targets` | `targets: [{ id, status, name, outIn }]` (name optional, used for the leaders' target dropdown; `outIn` = seconds left in hospital) |
-| `hit` | `n` (chain number or null), `hitter, target, result` (`"hit"` or `"lost"`) |
+| `hit` | `n` (chain number or null), `hitter, target, result` (`"hit"` or `"lost"`), `key` (the kill feed line or attack log link it came from; repeats are dropped) |
+| `health` | `view` (`"rank"` or `"chain"`), `missing` (page parts not found: `chain`, `calls`, `enemies`, `members`, `bonus`, `warBar`, `attacks`) |
 | `join` | none (Outside by default) |
 | `setTarget` | `slotId, target` (`"outside"` or `{ id, name }`) |
 | `leave` | `slotId` (own card, or any card for admins) |
@@ -215,7 +244,9 @@ Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarge
 | `settings` | `grants: { positions: [], names: [...], leaders: [...] }` (`names` = Chain watchers, `leaders` = Full control, both by name; `positions` ignored). Leader/Co-leader/Full control only. Kept between wars |
 
 Leaders also receive `settings: { grants, positions, names }` in every state (positions and names of members logged in to Chain Queue), for the Settings screen.
-Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (available first) for the target dropdown.
+Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (available first) for the target dropdown, and `health: [{ part, by, ago }]` (page parts some member could not read).
+Leaders also receive `usage: { day, worker, durable, writes, hours[24], pacePerHour, endOfDay, resetAt, limits, prev }` for the Settings screen.
+Everyone receives `seen: { calls, targets, hosp, hits, missing }`: what the worker already knows from the page (calls as one string, enemy statuses, hospital seconds left, newest hit keys, flagged page parts).
 
 CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Listed in config as `catKeyStorage`.
 Worker to script: `config` (selectors, timings, slot rules, colors, flags), `state` (full queue), `error`.

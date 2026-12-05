@@ -10,6 +10,8 @@
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const CALL_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+const HIT_KEYS_KEPT = 60; // hit report keys kept, to drop repeat reports
+const HIT_KEYS_SHOWN = 20; // newest keys sent to scripts, so they skip hits already reported
 const ADMIN_ROLES = ["leader", "watcher"];
 
 // ---------- small helpers ----------
@@ -103,6 +105,8 @@ export function initialState() {
     enemyNames: {},
     pending: [],
     hits: [],
+    hitKeys: [],
+    health: {},
     alert: null,
     lastActivity: null,
   };
@@ -295,6 +299,16 @@ function applyHit(state, ev, now, config) {
   const n = ev.n == null ? null : cleanInt(ev.n, 1, 1e6);
   const target = cleanName(ev.target);
 
+  // Each report carries the key of the line it came from (kill feed line, attack log link).
+  // Many members see the same line: only the first report counts.
+  const key = typeof ev.key === "string" && ev.key.length <= 200 ? ev.key : null;
+  if (!state.hitKeys) state.hitKeys = [];
+  if (key) {
+    if (state.hitKeys.includes(key)) return null;
+    state.hitKeys.push(key);
+    if (state.hitKeys.length > HIT_KEYS_KEPT) state.hitKeys = state.hitKeys.slice(-HIT_KEYS_KEPT);
+  }
+
   if (ev.result === "lost") {
     // The owner lost the fight: show "Lost vs target" on their first card.
     const head = displayOrder(state)[0];
@@ -314,6 +328,29 @@ function applyHit(state, ev, now, config) {
   }
   state.hits.push({ n, hitter, target, at: now, used: false });
   if (state.hits.length > 100) state.hits = state.hits.slice(-100);
+  return null;
+}
+
+// Page parts each view should have. A missing part may mean CAT or Torn changed its layout.
+export const HEALTH_PARTS = {
+  rank: ["chain", "calls", "enemies", "members", "bonus", "warBar"],
+  chain: ["chain", "bonus", "attacks"],
+};
+
+// A member's script says which parts it could not find on the page it is viewing.
+// A part stays flagged until any member reports finding it.
+function applyHealth(state, ev, player, now) {
+  const parts = HEALTH_PARTS[ev.view];
+  if (!parts || !Array.isArray(ev.missing)) return "bad_health";
+  if (!state.health) state.health = {};
+  const missing = new Set(ev.missing.filter((x) => parts.includes(x)));
+  for (const part of parts) {
+    if (missing.has(part)) {
+      if (!state.health[part]) state.health[part] = { by: (player && player.name) || "?", at: now };
+    } else {
+      delete state.health[part];
+    }
+  }
   return null;
 }
 
@@ -401,6 +438,8 @@ function applyAdmin(state, ev, player) {
       fresh.seq = state.seq;
       fresh.targets = state.targets;
       fresh.enemyNames = state.enemyNames || {};
+      fresh.hospUntil = state.hospUntil || {};
+      fresh.health = state.health || {};
       Object.assign(state, fresh);
       return null;
     }
@@ -549,6 +588,7 @@ function fingerprint(state) {
     state.alert,
     state.targets,
     state.hospUntil,
+    state.health,
   ]);
 }
 
@@ -591,6 +631,9 @@ export function reduce(prev, ev, ctx) {
       break;
     case "admin":
       error = applyAdmin(state, ev, player);
+      break;
+    case "health":
+      error = applyHealth(state, ev, player, now);
       break;
     default:
       error = "bad_type";
@@ -723,7 +766,36 @@ export function view(state, me, now, config) {
     you: me ? { name: me.name, role: me.role } : null,
     // Leader and Chain watchers pick a card's target from this list (plus Outside).
     enemies: me && isAdmin(me.role) ? enemyList(state, config) : undefined,
+    // Page parts some member could not read (Leader and Chain watchers only).
+    health: me && isAdmin(me.role) ? healthList(state, now) : undefined,
+    // What the worker already knows from the page, so scripts skip reports that would change nothing.
+    seen: seenSummary(state, now),
   };
+}
+
+// Calls as one string, so a script can compare its page with the worker in one step.
+// The member script has the same function (Readers.callsKey): keep both the same.
+export function callsKey(calls) {
+  return calls
+    .map((c) => c.callId + ":" + c.targetId + ":" + c.caller)
+    .sort()
+    .join(",");
+}
+
+function seenSummary(state, now) {
+  const hosp = {};
+  for (const [id, until] of Object.entries(state.hospUntil || {})) hosp[id] = Math.max(0, Math.round((until - now) / 1000));
+  return {
+    calls: callsKey(Object.entries(state.calls || {}).map(([callId, c]) => ({ callId, ...c }))),
+    targets: state.targets || {},
+    hosp,
+    hits: (state.hitKeys || []).slice(-HIT_KEYS_SHOWN),
+    missing: Object.keys(state.health || {}),
+  };
+}
+
+function healthList(state, now) {
+  return Object.entries(state.health || {}).map(([part, h]) => ({ part, by: h.by, ago: Math.round((now - h.at) / 1000) }));
 }
 
 function roundOrNull(x) {

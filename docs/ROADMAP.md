@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-06
+Last update: 2026-12-06 (v0.7.0)
 
 ## Step 0: connection test (DONE)
 
@@ -86,9 +86,24 @@ Conclusions:
 - [x] Config `2026-12-06.3`. 100 unit tests, browser test 94 checks.
 - [ ] In game: call a target in hospital, check where the card lands and its tag. Try the sound test buttons.
 
+## v0.7.0: ready for a long war (DONE 2026-12-06)
+
+- [x] Budget test (`test-e2e/budget.cjs`): 20 members, one busy war hour. v0.6.0 would hit the free plan after 3.6 h of busy war (about 27,800 requests per hour). v0.7.0: about 3,000 per hour, a full day fits. Details in SPEC.md "Free plan budget".
+- [x] Fixed: Torn PDA resent the full page picture after every long-poll (a loop).
+- [x] Page facts sent by one or two members instead of everyone (random wait, then skip what the worker knows). Hit reports carry a key, repeats dropped.
+- [x] Room saves only real changes, sets its alarm only when the time changes.
+- [x] Settings: Server usage today (three bars against the free plan, one bar per hour, pace for the day, yesterday's total).
+- [x] Page warning for Leaders and Chain watchers when a member's page is missing a part the readers need (planned in the build plan, never built until now).
+- [x] Daily limit message on every panel, with the time it comes back.
+- [x] Stress test (`test-e2e/stress.cjs`): worker restart mid-war, a member's network drop, 40 fast hits. Every panel ends up matching the worker.
+- [x] Browser test section 14 (usage, page warning, skipped repeats, daily limit). 115 unit tests.
+- [x] War-day kit (Claude Doc): https://claude.ai/artifact/NKt9ebK8VsmZqcAKUqgH2p (member guide, Chain watcher cheat sheet, leaders, war-day checklist).
+- [x] Config `2026-12-06.4`: `shareJitterMs`, `healthStableSeconds`, `freePlan`.
+- [ ] In game: check Server usage today after a war hour, compare with the budget test.
+
 ## Step 6: live termed war
 
-- [ ] Whole faction, one Chain watcher on standby. Collect feedback.
+- [ ] Whole faction on v0.7.0, one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Collect feedback.
 
 ## To confirm in game
 

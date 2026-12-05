@@ -41,7 +41,9 @@ export default {
       if (url.pathname === "/poll" && request.method === "GET") return poll(request, env, url);
       if (url.pathname === "/send" && request.method === "POST") return send(request, env);
       return json({ ok: false, error: "not_found" }, 404);
-    } catch {
+    } catch (e) {
+      // Free plan used up for today: Cloudflare refuses Durable Object calls until 00:00 UTC.
+      if (isDailyLimit(e)) return json({ ok: false, error: "daily_limit" }, 429);
       return json({ ok: false, error: "server_error" }, 500);
     }
   },
@@ -205,6 +207,11 @@ async function send(request, env) {
 }
 
 // ---------- helpers ----------
+
+function isDailyLimit(e) {
+  const msg = String((e && e.message) || e || "");
+  return /exceeded|limit|quota/i.test(msg);
+}
 
 async function readJson(request) {
   const text = await request.text();

@@ -14,3 +14,12 @@ Start from an empty state folder each run: the checks count queue entries.
 Fake keys: `AAAAAAAAAAAAAAAA` = Boss (Leader), `BBBBBBBBBBBBBBBB` = KiwiGuy26 (Member), `DDDDDDDDDDDDDDDD` = Hashul (Leader of test faction 60000), `FFFFFFFFFFFFFFFF` = Cardy (Leader) and `GGGGGGGGGGGGGGGG` = Mate (Member) of faction 70000, `HHHHHHHHHHHHHHHH` = Alerty (Leader) and `IIIIIIIIIIIIIIII` = Buddy (Member) of faction 80000 (alerts), `CCCCCCCCCCCCCCCC` = no faction.
 
 Section 12 replaces the browser's sound with a fake that counts every tone, so beeps and alarms can be checked.
+
+## Other tests
+
+- `harness.cjs`: shared helpers (fake Tampermonkey, fake sound, fake Torn page). Counts every request in `page.reqs`. `page.limit = true` answers like Cloudflare's daily limit; `page.goOffline()` / `page.goOnline()` drop the member's network.
+- `sim.cjs`: a fake war page with a small world behind it (chain, 20 enemies, calls, kill feed), for the two tests below.
+- `budget.cjs`: 20 members (keys `M000000000000001` to `M000000000000020`, faction 90000, the first is Leader), one busy war hour played in 6 minutes. Prints requests per hour and per day against the free plan. Same setup as `run.cjs` (fake Torn API + local worker, empty state). `SIM_DESKTOP`, `SIM_PDA`, `SIM_MINUTES` to change it. About 10 minutes.
+- `stress.cjs`: starts and restarts its own local worker (start only the fake Torn API). Worker restart mid-war, a member's network drop, 40 fast hits. About 5 minutes.
+
+Fake keys added for section 14: `JJJJJJJJJJJJJJJJ` = Watchy (Leader) and `KKKKKKKKKKKKKKKK` = Pal (Member) of faction 95000.

@@ -3,7 +3,7 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-06.3",
+  version: "2026-12-06.4",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
@@ -81,9 +81,14 @@ export const CONFIG = {
     lostMaxAgeSeconds: 90, // failed attacks ("--" in Recent attacks) older than this are ignored
     attacksBehind: 2, // Recent attacks: report numbered hits down to this far below the chain count
     resyncMinutes: 10, // scripts resend their full picture this often (and after every reconnect)
+    shareJitterMs: 2000, // page facts (chain, calls, enemies, hits): wait up to this long, then send only what the worker does not know yet
+    healthStableSeconds: 10, // a page part must be missing this long before leaders are warned
   },
 
   slots: { min: 5, max: 10, buffer: 2 },
+
+  // Cloudflare free plan, per day (resets at 00:00 UTC). Shown to leaders in Settings.
+  freePlan: { workerRequests: 100000, durableRequests: 100000, rowsWritten: 100000 },
 
   // Enemy statuses that allow a hit. Anything else puts a warning tag on the card (the target stays).
   availableStatuses: ["Okay"],

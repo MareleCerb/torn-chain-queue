@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.6.0
+// @version      0.7.0
 // @description  Companion to CAT Script v3: a shared chain hit queue above the faction war list. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -24,7 +24,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.6.0";
+  const VERSION = "0.7.0";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -92,6 +92,8 @@
           } catch {
             data = null;
           }
+          // Cloudflare's own "over the daily limit" page (error 1027) is HTML, not our JSON.
+          if (r.status === 429 || (!data && /\b1027\b/.test(String(r.responseText || "")))) data = { ok: false, error: "daily_limit" };
           resolve({ status: r.status, data });
         },
         onerror: () => reject(new Error("network")),
@@ -295,7 +297,15 @@
       return txt(bar).toLowerCase().includes(want);
     }
 
-    return { parseCount, parseTimer, parseBonus, parseAge, parseCallState, chain, calls, targets, members, killFeed, attacks, termed };
+    // Calls as one string, same as the worker's callsKey: the script skips a calls report the worker already has.
+    function callsKey(list) {
+      return list
+        .map((c) => c.callId + ":" + c.targetId + ":" + c.caller)
+        .sort()
+        .join(",");
+    }
+
+    return { parseCount, parseTimer, parseBonus, parseAge, parseCallState, chain, calls, targets, members, killFeed, attacks, termed, callsKey };
   })();
   /* READERS:END */
 
@@ -312,6 +322,8 @@
     busy: false,
     outbox: [],
     seen: null, // what the readers saw last time, for the status line
+    delayed: new Map(), // page facts waiting for their random delay (see share)
+    health: { key: null, since: 0, sent: null }, // page parts not found (see checkHealth)
 
     start() {
       if (this.running) return;
@@ -325,12 +337,15 @@
       clearTimeout(this.timer);
       this.timer = null;
       this.outbox = [];
+      for (const d of this.delayed.values()) clearTimeout(d.timer);
+      this.delayed.clear();
     },
 
     // Forget what we sent, so the next read sends the full picture again.
     resync() {
       this.last = {};
       this.resyncAt = Date.now();
+      this.health.sent = null;
     },
 
     resyncIfDue() {
@@ -387,7 +402,7 @@
             msg.nextBonus = c.nextBonus;
             msg.claimer = c.claimer && /^(you|me)$/i.test(c.claimer) ? session.name || null : c.claimer;
           }
-          this.post("chain", msg);
+          this.share("chain", msg);
         }
       }
 
@@ -398,7 +413,7 @@
         const key = JSON.stringify([...calls].sort((a, b) => (a.callId < b.callId ? -1 : 1)));
         if (key !== this.last.calls) {
           this.last.calls = key;
-          this.post("calls", { type: "calls", calls });
+          this.share("calls", { type: "calls", calls });
         }
       }
 
@@ -421,7 +436,7 @@
           for (const x of changedTargets) next[x.id] = { status: x.status, outAt: x.outIn != null ? nowS + x.outIn : null };
           this.last.targets = next;
           // Names ride along, so leaders can pick any enemy as a target.
-          this.post("targets", { type: "targets", targets: changedTargets });
+          this.share("targets", { type: "targets", targets: changedTargets });
         }
       }
 
@@ -436,7 +451,7 @@
         this.sentKeys.add(line.key);
         if (!fresh) continue;
         if (members.size && !members.has(line.hitter)) continue;
-        this.post("hit", { type: "hit", n: null, hitter: line.hitter, target: line.target, result: "hit" });
+        this.share("hit", { type: "hit", n: null, hitter: line.hitter, target: line.target, result: "hit", key: line.key });
       }
 
       const rows = Readers.attacks(doc, sel);
@@ -450,14 +465,16 @@
         if (r.lost) {
           if (r.ageSec == null || r.ageSec > lostAge) continue;
           if (r.respect != null && r.respect >= 0) continue;
-          this.post("hit", { type: "hit", n: null, hitter: r.hitter, target: r.target, result: "lost" });
+          this.share("hit", { type: "hit", n: null, hitter: r.hitter, target: r.target, result: "lost", key: r.key });
         } else {
           if (count != null && r.n < count - behind) continue;
-          this.post("hit", { type: "hit", n: r.n, hitter: r.hitter, target: r.target, result: "hit" });
+          this.share("hit", { type: "hit", n: r.n, hitter: r.hitter, target: r.target, result: "hit", key: r.key });
         }
       }
       if (this.sentKeys.size > 2000) this.sentKeys = new Set([...this.sentKeys].slice(-500));
       this.baseline = true;
+
+      this.checkHealth(doc, sel, { c, callList, tg, rows }, now);
 
       const seen = {
         chain: c ? c.count : null,
@@ -470,6 +487,77 @@
       if (JSON.stringify(seen) !== JSON.stringify(this.seen)) {
         this.seen = seen;
         ui.render();
+      }
+    },
+
+    // Page facts every member sees (chain box, calls, enemies, hits). Twenty members would send the
+    // same thing twenty times, so each one waits a random moment, then sends only what the worker
+    // still does not know. Usually one or two members send, the others see it is already there.
+    share(kind, msg) {
+      const jitter = (config.timings && config.timings.shareJitterMs) || 0;
+      const slot = kind === "hit" ? "hit:" + (msg.key || Math.random()) : kind;
+      const old = this.delayed.get(slot);
+      if (old) {
+        // Already waiting: the newer reading replaces it (enemies are merged), same send time.
+        if (kind === "targets") {
+          const byId = new Map(old.msg.targets.map((x) => [x.id, x]));
+          for (const x of msg.targets) byId.set(x.id, x);
+          old.msg = { ...msg, targets: [...byId.values()] };
+        } else old.msg = msg;
+        return;
+      }
+      const entry = { msg, timer: null };
+      entry.timer = setTimeout(() => {
+        this.delayed.delete(slot);
+        if (!this.running) return;
+        const left = unknownToWorker(kind, entry.msg);
+        if (left) this.post(kind, left);
+      }, Math.random() * jitter);
+      this.delayed.set(slot, entry);
+    },
+
+    // Page parts the readers should find on this view. Missing for a while: tell the worker,
+    // so leaders see a warning (CAT or Torn may have changed its layout).
+    checkHealth(doc, sel, r, now) {
+      const view = /\/war\/chain/.test(location.hash) ? "chain" : /\/war\/rank/.test(location.hash) ? "rank" : null;
+      if (!view) return;
+      const missing = [];
+      if (!r.c) missing.push("chain");
+      if (!sel.bonusClaimRow || !doc.querySelector(sel.bonusClaimRow)) missing.push("bonus");
+      if (view === "rank") {
+        if (!r.callList) missing.push("calls");
+        if (!r.tg) missing.push("enemies");
+        if (!Readers.members(doc, sel).length) missing.push("members");
+        if (Readers.termed(doc, sel) == null) missing.push("warBar");
+      } else if (!r.rows.length && r.c && r.c.count > 10) {
+        missing.push("attacks");
+      }
+      const key = view + ":" + missing.join(",");
+      const h = this.health;
+      if (key !== h.key) {
+        h.key = key;
+        h.since = now;
+      }
+      const stable = ((config.timings && config.timings.healthStableSeconds) || 10) * 1000;
+      if (now - h.since < stable) {
+        // Read again once the wait is over, even if the page stays still.
+        if (h.sent !== key && !h.recheck) {
+          h.recheck = setTimeout(() => {
+            h.recheck = null;
+            this.schedule();
+          }, stable - (now - h.since) + 50);
+        }
+        return;
+      }
+      // Flag on change only. But a part the worker has flagged that this page does have:
+      // clear it right away (at most once a minute), so one odd page cannot keep a false warning up.
+      const flagged = (lastState && lastState.seen && lastState.seen.missing) || [];
+      const parts = view === "rank" ? ["chain", "calls", "enemies", "members", "bonus", "warBar"] : ["chain", "bonus", "attacks"];
+      const canClear = flagged.some((p) => parts.includes(p) && !missing.includes(p)) && now - (h.clearAt || 0) > 60000;
+      if (h.sent !== key || canClear) {
+        if (h.sent === key) h.clearAt = now;
+        h.sent = key;
+        this.post("health", { type: "health", view, missing });
       }
     },
 
@@ -504,7 +592,9 @@
           if (!r.ok) {
             console.warn(TAG, "send", kind, "failed:", r.error);
             // Send the full picture again on the next read.
-            if (kind !== "hit") delete this.last[kind];
+            if (kind === "health") this.health.sent = null;
+            else if (kind !== "hit") delete this.last[kind];
+            if (r.error === "daily_limit") link.limitHit();
             if (r.error === "network" || r.error === "unauthorized") break;
           }
         }
@@ -513,6 +603,38 @@
       }
     },
   };
+
+  // The part of a page-fact message the worker does not know yet (null: it knows it all already).
+  // Compares with the last state, which carries a short summary of what the worker knows (`seen`).
+  function unknownToWorker(kind, msg) {
+    const st = lastState;
+    const seen = st && st.seen;
+    if (!st || !seen) return msg;
+    const t = config.timings || {};
+    if (kind === "chain") {
+      const w = st.chain || {};
+      if (w.count !== msg.count || w.timer == null) return msg;
+      if ("nextBonus" in msg && (w.nextBonus !== msg.nextBonus || (w.claimer || null) !== (msg.claimer || null))) return msg;
+      const expected = Math.max(0, w.timer - (Date.now() - stateAt) / 1000);
+      return Math.abs(expected - msg.timer) < (t.reportTimerDriftSeconds || 3) ? null : msg;
+    }
+    if (kind === "calls") return Readers.callsKey(msg.calls) === seen.calls ? null : msg;
+    if (kind === "targets") {
+      const jump = t.hospResendSeconds || 30;
+      const left = msg.targets.filter((x) => {
+        const status = (seen.targets || {})[x.id];
+        if (status !== x.status) return true;
+        if (x.status !== "Hospital" || x.outIn == null) return false;
+        const w = (seen.hosp || {})[x.id];
+        if (w == null) return true;
+        const workerLeft = w - (Date.now() - stateAt) / 1000;
+        return Math.abs(workerLeft - x.outIn) >= jump;
+      });
+      return left.length ? { ...msg, targets: left } : null;
+    }
+    if (kind === "hit") return msg.key && (seen.hits || []).includes(msg.key) ? null : msg;
+    return msg;
+  }
 
   // ---------- CAT's key (read only after consent, never stored by Chain Queue) ----------
   function readCatKey() {
@@ -552,6 +674,7 @@
     version: null,
     backoff: 0,
     gen: 0,
+    fresh: true, // true until the first answer on a new connection: then the full page picture is sent once
 
     start() {
       if (this.active) return;
@@ -574,12 +697,21 @@
           await ensureSession();
           if (ui.phase !== "live") ui.set("connecting");
           // A new connection: send the full page picture again (the worker may have restarted).
-          reporter.resync();
+          // Long-poll asks again after every answer: that is the same connection, no resend.
+          if (this.mode === "stream" || this.fresh) reporter.resync();
           if (this.mode === "stream") await this.stream(gen);
           else await this.poll(gen);
+          this.fresh = false;
           this.backoff = 0;
         } catch (e) {
           if (gen !== this.gen) return;
+          this.fresh = true;
+          if (e && e.code === "daily_limit") {
+            // Free plan used up: nothing works until 00:00 UTC. Ask again every 5 minutes.
+            ui.set("error", e);
+            await sleep(5 * 60 * 1000);
+            continue;
+          }
           if (e && e.code === "unauthorized") {
             store.del("session");
             continue;
@@ -634,6 +766,7 @@
                 if (end || gen !== this.gen) break;
                 buf += dec.decode(value, { stream: true });
                 // A JSON body instead of events means the worker refused the request.
+                if (!gotEvent && /\b1027\b/.test(buf)) return done({ code: "daily_limit" });
                 if (!gotEvent && buf.trimStart().startsWith("{")) {
                   try {
                     const err = JSON.parse(buf);
@@ -663,6 +796,13 @@
       });
     },
 
+    // A send was refused for the daily limit: drop the link and show the message.
+    limitHit() {
+      if (ui.phase === "error" && ui.info && ui.info.code === "daily_limit") return;
+      ui.set("error", { code: "daily_limit" });
+      if (this.req && this.req.abort) this.req.abort();
+    },
+
     // Torn PDA: each request waits up to ~50 s for a change, then we ask again right away.
     async poll(gen) {
       const wait = (config.timings && config.timings.pollWaitSeconds) || 50;
@@ -670,6 +810,7 @@
       const r = await request("GET", "/poll" + q, null, (wait + 20) * 1000);
       if (gen !== this.gen) return;
       if (r.status === 401) throw { code: "unauthorized" };
+      if (r.data && r.data.error === "daily_limit") throw { code: "daily_limit" };
       if (!r.data) throw new Error("bad_poll");
       if (r.data.type === "state") onState(r.data);
     },
@@ -792,6 +933,17 @@
 #chain-queue .cq-hint{color:#E8C96A;font-size:11px;cursor:pointer}
 #chain-queue .cq-card.cq-turn{animation:cq-flicker .8s ease-in-out infinite}
 @keyframes cq-flicker{0%,100%{border-color:var(--cq-turn-border,#C9A84C);background:var(--cq-turn-bg,#232323);box-shadow:0 0 10px var(--cq-turn-border,#C9A84C)}50%{border-color:#2A2A2A;box-shadow:none}}
+#chain-queue .cq-health{background:#3A3326;border:1px solid #A08F5A;color:#E8E8E8;padding:6px 8px;margin:6px 0;border-radius:4px}
+#chain-queue .cq-usage{border-top:1px solid #2A2A2A;border-bottom:1px solid #2A2A2A;margin:10px 0;padding:8px 0}
+#chain-queue .cq-urow{margin:6px 0}
+#chain-queue .cq-ulabel{display:flex;justify-content:space-between;gap:8px}
+#chain-queue .cq-ubar{height:6px;background:#202020;border-radius:3px;overflow:hidden;margin-top:2px}
+#chain-queue .cq-ufill{height:100%;background:#C9A84C}
+#chain-queue .cq-ufill.cq-uwarn{background:#E8C96A}
+#chain-queue .cq-uwarn-text{color:#E8C96A}
+#chain-queue .cq-uchart{display:flex;align-items:flex-end;gap:2px;height:40px;margin:8px 0 4px;border-bottom:1px solid #2A2A2A}
+#chain-queue .cq-ucol{flex:1;background:#5F4B1F;min-height:1px}
+#chain-queue .cq-ucol.cq-unow{background:#C9A84C}
 #chain-queue.cq-risk{animation:cq-risk .9s ease-in-out infinite}
 @keyframes cq-risk{0%,100%{border-color:var(--cq-risk,#e03131);box-shadow:0 0 0 2px var(--cq-risk,#e03131);background:color-mix(in srgb,var(--cq-risk,#e03131) 28%,#141414)}50%{border-color:#2A2A2A;box-shadow:none;background:#141414}}
 `;
@@ -802,6 +954,31 @@
     torn_api: "Torn refused the key saved in CAT. Check it in CAT, then reload.",
     torn_api_down: "Torn's API did not answer. Retrying...",
     no_faction: "You are not in a faction, so there is no queue to join.",
+    daily_limit: () =>
+      "Chain Queue's free server is used up for today. It comes back at " +
+      clock(nextUtcMidnight()) +
+      " (your time). Until then, hit by hand: watch the chain timer.",
+  };
+
+  // Cloudflare's free plan resets at 00:00 UTC.
+  function nextUtcMidnight() {
+    const d = new Date();
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  }
+  function clock(ms) {
+    const d = new Date(ms);
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  // Page parts, as leaders read them in the warning.
+  const HEALTH_NAMES = {
+    chain: "the chain box",
+    calls: "CAT's Call buttons",
+    enemies: "the enemy list",
+    members: "our member list",
+    bonus: "CAT's bonus row",
+    warBar: "CAT's war status bar",
+    attacks: "Recent attacks",
   };
 
   const ui = {
@@ -908,7 +1085,8 @@
       switch (this.phase) {
         case "error": {
           const code = this.info && this.info.code;
-          const msg = ERRORS[code] || "Something went wrong (" + (code || "unknown") + "). Retrying...";
+          const known = ERRORS[code];
+          const msg = (typeof known === "function" ? known() : known) || "Something went wrong (" + (code || "unknown") + "). Retrying...";
           return [h("div", { class: "cq-err" }, msg)];
         }
         case "live":
@@ -960,11 +1138,14 @@
         if (this.showSettings) {
           if (!this.settingsEl) this.settingsEl = this.settings(st.settings);
           out.push(this.settingsEl);
+          // Redrawn on every update (no inputs inside), so the numbers stay fresh.
+          if (st.usage) out.push(this.usage(st.usage, st.asOf));
         }
       } else {
         this.showSettings = false;
         this.settingsEl = null;
       }
+      if (st && st.health && st.health.length) out.push(this.healthWarning(st.health));
       if (st) {
         out.push(this.chainBar(st));
         out.push(this.cards(st, you, admin));
@@ -1202,6 +1383,77 @@
       );
     },
 
+    // Leader and Chain watchers: a page part some member could not read.
+    healthWarning(list) {
+      const parts = list.map((x) => (HEALTH_NAMES[x.part] || x.part) + " (seen by " + x.by + ", " + ago(x.ago) + ")");
+      return h(
+        "div",
+        { class: "cq-health" },
+        h("b", {}, "Chain Queue can't read: "),
+        parts.join("; ") + ". ",
+        "CAT or Torn may have changed its page. Tell Hashul. Meanwhile, watch the chain timer yourself."
+      );
+    },
+
+    // Settings: how much of the Cloudflare free plan this faction used today.
+    usage(u, asOf) {
+      const lim = u.limits || {};
+      const rows = [
+        ["Server requests", u.worker, lim.workerRequests],
+        ["Queue room requests", u.durable, lim.durableRequests],
+        ["Storage writes", u.writes, lim.rowsWritten],
+      ];
+      const pct = (v, max) => (max ? Math.min(100, (v / max) * 100) : 0);
+      const num = (v) => Math.round(v || 0).toLocaleString("en-US");
+      const bar = (v, max) => {
+        const p = pct(v, max);
+        return h(
+          "div",
+          { class: "cq-ubar" },
+          h("div", { class: p >= 80 ? "cq-ufill cq-uwarn" : "cq-ufill", style: "width:" + p.toFixed(1) + "%" })
+        );
+      };
+      // Requests per hour today, in the member's own time.
+      const hours = u.hours || [];
+      const top = Math.max(1, ...hours);
+      const nowHour = new Date(asOf || Date.now()).getUTCHours();
+      const chart = h(
+        "div",
+        { class: "cq-uchart", title: "Queue room requests per hour today" },
+        hours.map((v, i) => {
+          const label = clock(Date.parse(u.day + "T00:00:00Z") + i * 3600000);
+          return h("div", {
+            class: i === nowHour ? "cq-ucol cq-unow" : "cq-ucol",
+            title: label + ": " + num(v),
+            style: "height:" + Math.max(v ? 4 : 1, (v / top) * 100).toFixed(1) + "%",
+          });
+        })
+      );
+      const max = lim.durableRequests || 100000;
+      const end = u.endOfDay || 0;
+      const pace =
+        end >= max
+          ? h("div", { class: "cq-uwarn-text" }, "At this pace the free plan runs out before " + clock(u.resetAt) + ". About " + num(u.pacePerHour) + " requests per hour right now.")
+          : h("div", { class: "cq-muted" }, "At this pace: about " + num(end) + " by " + clock(u.resetAt) + " (" + num(u.pacePerHour) + " per hour right now).");
+      return h(
+        "div",
+        { class: "cq-usage" },
+        h("b", {}, "Server usage today"),
+        h("div", { class: "cq-muted" }, "Cloudflare free plan. Resets at " + clock(u.resetAt) + " your time. Counted by Chain Queue for this faction, updated " + clock(asOf || Date.now()) + "."),
+        rows.map(([name, v, maxV]) =>
+          h(
+            "div",
+            { class: "cq-urow" },
+            h("div", { class: "cq-ulabel" }, h("span", {}, name), h("span", { class: "cq-muted" }, num(v) + " / " + num(maxV) + " (" + pct(v, maxV).toFixed(0) + "%)")),
+            bar(v, maxV)
+          )
+        ),
+        chart,
+        pace,
+        u.prev ? h("div", { class: "cq-muted" }, "Yesterday: " + num(u.prev.durable) + " queue room requests, " + num(u.prev.writes) + " storage writes.") : null
+      );
+    },
+
     flash(msg) {
       this.flashMsg = msg;
       clearTimeout(this.flashTimer);
@@ -1215,6 +1467,13 @@
 
   // ---------- panel helpers ----------
   const ROLE_NAMES = { leader: "Full control", watcher: "Chain watcher", member: "Member" };
+
+  function ago(sec) {
+    if (sec == null) return "just now";
+    if (sec < 60) return "just now";
+    if (sec < 3600) return Math.round(sec / 60) + " min ago";
+    return Math.round(sec / 3600) + " h ago";
+  }
 
   function fmt(sec) {
     const t = Math.max(0, Math.round(sec));
