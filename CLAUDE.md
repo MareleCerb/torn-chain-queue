@@ -32,3 +32,5 @@ The owner does not code. Make technical choices yourself and state them in one l
 
 - `npx -y wrangler@4 deploy --dry-run --outdir /tmp/wout` before pushing worker changes.
 - After pushing, check the Cloudflare build with `gh api repos/MareleCerb/torn-chain-queue/commits/<sha>/check-runs`.
+- Never commit `package-lock.json` (gitignored). Workers Builds runs `npm ci` with its own npm version and fails on a lock file made elsewhere.
+- The build log is only in the Cloudflare dashboard. The owner's built-in browser is signed in there.
