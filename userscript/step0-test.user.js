@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue - Step 0 connection test
 // @namespace    chain-queue
-// @version      0.0.5
+// @version      0.0.6
 // @description  Tests which ways a userscript on torn.com can reach the Chain Queue worker. Makes zero requests to torn.com.
 // @match        https://www.torn.com/factions.php*
 // @grant        GM_xmlhttpRequest
@@ -132,6 +132,7 @@
               buf = buf.slice(cut + 2);
               arrivals.push(Date.now());
             }
+            if (arrivals.length >= 5) break; // judge on the 5th event, don't wait for stream end
           }
           clearTimeout(timer);
           const spread = arrivals.length ? arrivals.at(-1) - arrivals[0] : 0;
