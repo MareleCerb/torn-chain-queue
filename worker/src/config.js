@@ -3,7 +3,7 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-06.1",
+  version: "2026-12-06.2",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
@@ -60,7 +60,8 @@ export const CONFIG = {
   timings: {
     flickerAt: 70, // seconds left on the chain timer: card flickers + sound
     attackAt: 60, // slot owner starts the attack
-    alarmAt: 30, // no hit yet: whole panel flashes red
+    alarmAt: 30, // no hit yet: whole panel flashes red + one alarm sound for everyone
+    beepRepeatSeconds: 10, // from 1:10 until the hit (or 0:30), the slot owner hears a beep this often
     chainResetSeconds: 300, // a hit resets the timer to about 5:00 (to confirm in game)
     graceMs: 5000, // un-call grace: card keeps its spot this long with an empty target
     hitWaitMs: 6000, // after the chain count goes up, wait this long to learn who hit

@@ -11,6 +11,22 @@ let failures = 0;
 const check = (ok, label) => { out((ok ? "PASS " : "FAIL ") + label); if (!ok) failures++; };
 
 // Fake Tampermonkey: GM_* functions. Requests go out from Node (like a real extension), so page CORS does not apply.
+// Fake sound device: counts every tone the script plays (frequency of each tone in window.__tones).
+const FAKE_AUDIO = `
+  window.__tones = [];
+  window.AudioContext = class {
+    constructor() { this.state = "suspended"; this.currentTime = 0; this.destination = {}; }
+    resume() { this.state = "running"; return Promise.resolve(); }
+    createOscillator() {
+      const o = { type: "", f: 0, connect() {}, stop() {} };
+      o.frequency = { setValueAtTime: (f) => { o.f = f; } };
+      o.start = () => window.__tones.push(o.f);
+      return o;
+    }
+    createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
+  };
+`;
+
 const SHIM = (catKey, pda) => `
   ${catKey ? `localStorage.setItem("cat_api_key_script", ${JSON.stringify(JSON.stringify(catKey))});` : ""}
   ${pda ? "window.PDA_httpGet = function(){};" : ""}
@@ -35,7 +51,7 @@ const SHIM = (catKey, pda) => `
   };
 `;
 
-async function newPage(browser, { catKey, pda, html, hash } = {}) {
+async function newPage(browser, { catKey, pda, html, hash, audio } = {}) {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   const aborts = {};
@@ -63,7 +79,7 @@ async function newPage(browser, { catKey, pda, html, hash } = {}) {
     } catch (e) {}
   });
   await page.route("https://www.torn.com/**", (route) => route.fulfill({ contentType: "text/html", body: html || PAGE }));
-  await page.addInitScript(SHIM(catKey, pda));
+  await page.addInitScript(SHIM(catKey, pda) + (audio ? FAKE_AUDIO : ""));
   await page.goto("https://www.torn.com/factions.php?step=your&type=1" + (hash || "#/war/rank"));
   await page.addScriptTag({ content: SCRIPT });
   return page;
@@ -338,6 +354,81 @@ async function api(path, token, body) {
   check(/Queue full/.test(t) && /Take a spot/.test(t), "10 or more: Queue full card, + still there");
   check((await mate.locator("#chain-queue .cq-eta").count()) === 0, "no time estimates when full");
   await mate.locator("#chain-queue").screenshot({ path: "/tmp/cq-5-member.png" });
+
+  out("--- 12. alerts: flicker at 1:10, beeps, red at 0:30, mute");
+  const al = await newPage(browser, { catKey: "HHHHHHHHHHHHHHHH", audio: true });
+  await al.click("text=Accept");
+  await waitText(al, /Connected as Alerty/);
+  check((await al.locator("#chain-queue .cq-sound").innerText()) === "🔊", "sound button shows sound on by default");
+  const alertyApi = await api("/login", null, { key: "HHHHHHHHHHHHHHHH" });
+  const buddy = await api("/login", null, { key: "IIIIIIIIIIIIIIII" });
+  await api("/send", alertyApi.token, { type: "join" });
+  await api("/send", buddy.token, { type: "join" });
+  await api("/send", buddy.token, { type: "chain", count: 100, timer: 75 });
+  await waitText(al, /2 in queue/);
+  const beeps = () => al.evaluate(() => window.__tones.filter((f) => f === 1320).length);
+  const alarms = () => al.evaluate(() => window.__tones.filter((f) => f === 330).length / 2);
+  const turnOn = (i) => al.evaluate((i) => { const e = document.querySelector('#chain-queue .cq-card[data-i="' + i + '"]'); return !!e && e.classList.contains("cq-turn"); }, i);
+  const risk = () => al.evaluate(() => document.querySelector("#chain-queue").classList.contains("cq-risk"));
+  const firstText = () => al.locator('#chain-queue .cq-card[data-i="0"]').innerText();
+  async function waitFor(fn, ms = 10000) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await al.waitForTimeout(200); } return false; }
+  check(/Alerty \(you\)/.test(await firstText()) && !(await turnOn(0)) && (await beeps()) === 0, "before 1:10: no flicker, no sound");
+  check(await waitFor(() => turnOn(0)), "at 1:10 the next card flickers");
+  await al.waitForTimeout(400);
+  check((await beeps()) === 1, "owner hears a beep at 1:10 (" + (await beeps()) + ")");
+  check(!(await turnOn(1)) && !(await risk()), "only the next card flickers, panel not red yet");
+  await al.locator("#chain-queue").screenshot({ path: "/tmp/cq-6-flicker.png" });
+  await al.waitForTimeout(10500);
+  check((await beeps()) === 2, "beep repeats every 10 s until the hit (" + (await beeps()) + ")");
+
+  await api("/send", buddy.token, { type: "chain", count: 100, timer: 33 });
+  check(await waitFor(risk, 8000), "at 0:30 with no hit the whole panel flashes red");
+  await al.waitForTimeout(400);
+  check((await alarms()) === 1, "everyone hears one alarm at 0:30");
+  const beepsAtRisk = await beeps();
+  await al.waitForTimeout(2500);
+  check((await alarms()) === 1 && (await beeps()) === beepsAtRisk, "alarm plays once, beeps stop at 0:30");
+  check(await turnOn(0), "card still flickers while red");
+  await al.locator("#chain-queue").screenshot({ path: "/tmp/cq-7-red.png" });
+
+  // Buddy hits after 1:00: a missed turn for Alerty. She stays first and keeps flickering.
+  await api("/send", buddy.token, { type: "chain", count: 101, timer: 300 });
+  await api("/send", buddy.token, { type: "hit", n: 101, hitter: "Buddy", target: "Someone", result: "hit" });
+  check(await waitFor(async () => !(await risk())), "a hit stops the red flash");
+  await al.waitForTimeout(6500);
+  const ft = await firstText();
+  check(/Alerty \(you\)/.test(ft) && /taken by Buddy/i.test(ft), "missed turn: owner stays first, taken by Buddy (" + ft.replace(/\s+/g, " ") + ")");
+  check(await turnOn(0), "missed turn: card keeps flickering at 5:00");
+
+  // Someone else's turn: everyone sees the flicker, only the owner hears it.
+  let sv = await api("/poll", alertyApi.token);
+  await api("/send", alertyApi.token, { type: "leave", slotId: sv.slots.find((c) => c.owner === "Alerty").id });
+  await api("/send", buddy.token, { type: "chain", count: 101, timer: 72 });
+  await waitText(al, /1 in queue/);
+  check(/Buddy/.test(await firstText()) && (await waitFor(() => turnOn(0))), "Buddy's turn: Alerty sees his card flicker");
+  const b0 = await beeps();
+  await al.waitForTimeout(2500);
+  check((await beeps()) === b0, "no beep for someone else's turn");
+
+  // Nobody queued at 1:10: everyone hears it.
+  sv = await api("/poll", buddy.token);
+  await api("/send", buddy.token, { type: "leave", slotId: sv.slots.find((c) => c.owner === "Buddy").id });
+  await waitText(al, /Outside hit needed/);
+  check(await waitFor(async () => (await beeps()) === b0 + 1, 4000), "Outside hit needed at 1:10: everyone hears the beep");
+
+  // Mute: saved for this member, no more sounds.
+  await al.click("#chain-queue .cq-sound");
+  check((await al.locator("#chain-queue .cq-sound").innerText()) === "🔇" && (await al.evaluate(() => window.GM_getValue("cq_sound"))) === false, "mute saved for this member");
+  const a0 = await alarms();
+  await api("/send", buddy.token, { type: "chain", count: 101, timer: 31 });
+  check(await waitFor(risk, 6000), "muted: red flash still shows");
+  await al.waitForTimeout(1500);
+  check((await alarms()) === a0, "muted: no alarm sound");
+  await al.click("#chain-queue .cq-head");
+  check(await risk(), "collapsed panel still flashes red");
+  await al.click("#chain-queue .cq-head");
+  await api("/send", buddy.token, { type: "chain", count: 102, timer: 300 });
+  check(await waitFor(async () => !(await risk()) && !(await turnOn(0))), "next hit: all calm again");
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");

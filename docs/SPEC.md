@@ -34,9 +34,11 @@ CAT allows only one active call per member, so Call gives at most one spot. Extr
 
 | Chain timer | What happens |
 | --- | --- |
-| 1:10 | Slot owner's card flickers + sound (sound on by default, each member can mute) |
+| 1:10 | Next card flickers for everyone. Its owner hears a beep every 10 s until the hit or 0:30. "Outside hit needed": everyone hears the beep |
 | 1:00 | Slot owner starts the attack |
-| 0:30 | No hit detected: whole panel flashes red, anyone hits now |
+| 0:30 | No hit detected: whole panel flashes red (even collapsed) and everyone hears one alarm. Beeps stop. Anyone hits now |
+
+Sound is on by default. Each member mutes with the speaker button in the panel header (saved for that member only). Browsers keep sound locked until the first tap on the page: Accept counts, and any tap or key on Torn unlocks it. While locked, the header shows "tap to enable sound". The flicker and the red flash work without sound.
 
 A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot lasts about 4 minutes.
 
@@ -83,19 +85,23 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Chain view | The panel shows on the chain view too, above "Recent attacks" |
 | Full control | Leaders can give Leader powers (Settings included) to players by name. Hashul [4514625] is in that list by default in faction 50424 (`defaultFullControl` in config), until a leader saves Settings without him |
 | Danger colors | "Lost vs target" and the chain-at-risk flash stay red, the only color outside The Great Stag palette |
+| Flicker at 1:10 | Everyone sees the next card flicker. Only its owner hears the beep |
+| Beep at 1:10 | Repeats every 10 s until the hit lands or 0:30 (`beepRepeatSeconds` in config) |
+| Sound at 0:30 | One alarm for everyone who has not muted |
+| Nobody queued at 1:10 | "Outside hit needed": everyone hears the repeating beep |
 
 ## Card styles
 
 | State | Style |
 | --- | --- |
 | Normal | Graphite Deep card, Ash border |
-| Your turn | Flickering |
+| Your turn | Next card flickers (gold glow, `yourTurn` colors), for everyone. Keeps flickering after a missed turn |
 | Bonus hit | Gold border, Bronze Ash background |
 | Auto-switched to Outside | Dust Gold dashed border + switch badge |
 | Taken by someone else | Grey, "taken by X" |
 | Lost fight | Red outline, "Lost vs target" |
 | AFK | Faded, AFK badge |
-| Chain at risk | Whole panel flashes red |
+| Chain at risk | Whole panel flashes red (`atRisk` color) |
 
 ## Security and auth
 

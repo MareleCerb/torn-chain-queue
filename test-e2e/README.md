@@ -11,4 +11,6 @@ a fake CAT key and a fake Torn API, against the worker running locally.
 Start from an empty state folder each run: the checks count queue entries.
 `fixtures/` holds trimmed copies of the two saved Torn pages (player list view and chain view, 2026-12-05). Sections 8 and 9 run the readers on them.
 
-Fake keys: `AAAAAAAAAAAAAAAA` = Boss (Leader), `BBBBBBBBBBBBBBBB` = KiwiGuy26 (Member), `DDDDDDDDDDDDDDDD` = Hashul (Leader of test faction 60000), `CCCCCCCCCCCCCCCC` = no faction.
+Fake keys: `AAAAAAAAAAAAAAAA` = Boss (Leader), `BBBBBBBBBBBBBBBB` = KiwiGuy26 (Member), `DDDDDDDDDDDDDDDD` = Hashul (Leader of test faction 60000), `FFFFFFFFFFFFFFFF` = Cardy (Leader) and `GGGGGGGGGGGGGGGG` = Mate (Member) of faction 70000, `HHHHHHHHHHHHHHHH` = Alerty (Leader) and `IIIIIIIIIIIIIIII` = Buddy (Member) of faction 80000 (alerts), `CCCCCCCCCCCCCCCC` = no faction.
+
+Section 12 replaces the browser's sound with a fake that counts every tone, so beeps and alarms can be checked.

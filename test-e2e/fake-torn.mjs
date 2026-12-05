@@ -6,6 +6,8 @@ const players = {
   EEEEEEEEEEEEEEEE: { player_id: 4514625, name: "Hashul", faction: { faction_id: 50424, faction_name: "Ethereal Blade", position: "Member" } },
   FFFFFFFFFFFFFFFF: { player_id: 5, name: "Cardy", faction: { faction_id: 70000, faction_name: "Card Test", position: "Leader" } },
   GGGGGGGGGGGGGGGG: { player_id: 6, name: "Mate", faction: { faction_id: 70000, faction_name: "Card Test", position: "Member" } },
+  HHHHHHHHHHHHHHHH: { player_id: 7, name: "Alerty", faction: { faction_id: 80000, faction_name: "Alert Test", position: "Leader" } },
+  IIIIIIIIIIIIIIII: { player_id: 8, name: "Buddy", faction: { faction_id: 80000, faction_name: "Alert Test", position: "Member" } },
   CCCCCCCCCCCCCCCC: { player_id: 3, name: "Loner", faction: { faction_id: 0, position: "None" } },
 };
 http.createServer((req, res) => {

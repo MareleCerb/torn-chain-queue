@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-05
+Last update: 2026-12-06
 
 ## Step 0: connection test (DONE)
 
@@ -65,9 +65,16 @@ Conclusions:
 - [x] Browser test sections 10 and 11 (cards on the saved page, every control, member view, Queue full): 63 checks.
 - [ ] In game: check the cards during a war.
 
-## Step 5: alerts
+## Step 5: alerts (DONE 2026-12-06)
 
-- [ ] Flicker at 1:10 + sound (default on, per-member mute), red panel at 0:30.
+- [x] Userscript v0.5.0. The panel works out the alert from its own countdown (worker `alert` as backup), so it fires on time between updates.
+- [x] 1:10: the next card flickers for everyone. Owner beeps every 10 s until the hit or 0:30. "Outside hit needed": everyone beeps.
+- [x] 0:30: whole panel flashes red (collapsed too), one alarm for everyone. Beeps stop.
+- [x] Missed turn: owner stays first, card keeps flickering.
+- [x] Sound made in the script (Web Audio, no file, no request). Speaker button in the header, mute saved per member. "tap to enable sound" while the browser keeps sound locked.
+- [x] Config `2026-12-06.2`: `timings.beepRepeatSeconds` (10).
+- [x] Browser test section 12 (fake sound device counts beeps): 84 checks.
+- [ ] In game: hear the beep at 1:10 on desktop and on Torn PDA, see the flicker and the red flash.
 
 ## Step 6: live termed war
 
@@ -81,3 +88,5 @@ Conclusions:
 
 - `--` rows in Recent attacks are failed attacks.
 - A hit resets the chain timer to about 5:00.
+- Sound on Torn PDA (its web view may block sound differently from Chrome).
+- Sound with the Torn tab in the background (Chrome slows timers in hidden tabs; the first beep still comes with the worker's 1:10 update).

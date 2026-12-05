@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.4.0
+// @version      0.5.0
 // @description  Companion to CAT Script v3: a shared chain hit queue above the faction war list. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -24,7 +24,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.4.0";
+  const VERSION = "0.5.0";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -766,6 +766,13 @@
 #chain-queue .cq-foot{margin-top:10px;padding-top:6px;border-top:1px solid #242424;color:#6F6F6F;font-size:11px}
 #chain-queue .cq-foot a{color:#A08F5A;text-decoration:none}
 #chain-queue .cq-foot a:hover{color:#C9A84C;text-decoration:underline}
+#chain-queue .cq-headr{display:flex;align-items:center;gap:8px;font-weight:normal}
+#chain-queue .cq-head button.cq-sound{margin:0;padding:1px 7px;font-size:13px;line-height:18px}
+#chain-queue .cq-hint{color:#E8C96A;font-size:11px;cursor:pointer}
+#chain-queue .cq-card.cq-turn{animation:cq-flicker .8s ease-in-out infinite}
+@keyframes cq-flicker{0%,100%{border-color:var(--cq-turn-border,#C9A84C);background:var(--cq-turn-bg,#232323);box-shadow:0 0 10px var(--cq-turn-border,#C9A84C)}50%{border-color:#2A2A2A;box-shadow:none}}
+#chain-queue.cq-risk{animation:cq-risk .9s ease-in-out infinite}
+@keyframes cq-risk{0%,100%{border-color:var(--cq-risk,#e03131);box-shadow:0 0 0 2px var(--cq-risk,#e03131);background:color-mix(in srgb,var(--cq-risk,#e03131) 28%,#141414)}50%{border-color:#2A2A2A;box-shadow:none;background:#141414}}
 `;
 
   const ERRORS = {
@@ -821,15 +828,46 @@
       }
       this.pendingRender = false;
       const collapsed = store.get("collapsed", false);
+      const right = h("span", { class: "cq-headr" });
+      if (store.get("consent", null) === "accepted") right.append(...this.soundControls());
+      right.append(h("span", { class: "cq-muted" }, collapsed ? "show" : "hide"));
       const head = h(
         "div",
         { class: "cq-head", onclick: () => (store.set("collapsed", !collapsed), this.render()) },
         h("span", {}, "Chain Queue"),
-        h("span", { class: "cq-muted" }, collapsed ? "show" : "hide")
+        right
       );
       this.root.replaceChildren(head);
-      if (collapsed) return;
-      this.root.append(h("div", { class: "cq-body" }, this.body(), this.footer()));
+      if (!collapsed) this.root.append(h("div", { class: "cq-body" }, this.body(), this.footer()));
+      checkAlerts();
+    },
+
+    // Sound on/off for this member only. Browsers keep sound locked until the first tap on the page.
+    soundControls() {
+      const on = soundOn();
+      const out = [];
+      if (on && !audio.ready()) {
+        out.push(
+          h("span", { class: "cq-hint", onclick: (e) => (e.stopPropagation(), audio.unlock()) }, "tap to enable sound")
+        );
+      }
+      out.push(
+        h(
+          "button",
+          {
+            class: "cq-sound",
+            title: on ? "Sound on: tap to mute" : "Sound off: tap to turn on",
+            onclick: (e) => {
+              e.stopPropagation();
+              store.set("sound", !on);
+              if (!on) audio.unlock();
+              this.render();
+            },
+          },
+          on ? "🔊" : "🔇"
+        )
+      );
+      return out;
     },
 
     footer() {
@@ -968,7 +1006,7 @@
       const f = new Set(card.flags || []);
       const mine = !!card.owner && card.owner === you.name;
       const order = ["normal", "empty", "bonus", "autoSwitched", "taken", "lost", "afk", "outsideNeeded"];
-      const el = h("div", { class: "cq-card", style: styleCss(order.filter((k) => k === "normal" || f.has(k))) });
+      const el = h("div", { class: "cq-card", "data-i": i, style: styleCss(order.filter((k) => k === "normal" || f.has(k))) });
       el.append(h("div", { class: "cq-n" }, "#" + card.n));
 
       const who = h("div", { class: "cq-who" });
@@ -1233,10 +1271,150 @@
     for (const el of ui.root.querySelectorAll("[data-base]")) {
       el.textContent = (el.getAttribute("data-prefix") || "") + fmt(Number(el.getAttribute("data-base")) - gone);
     }
+    checkAlerts();
   }, 1000);
+
+  // ---------- Step 5: alerts ----------
+  // 1:10: the next card flickers for everyone. Its owner hears a beep every 10 s until the hit or 0:30.
+  //       "Outside hit needed": everyone hears it.
+  // 0:30: the whole panel flashes red and everyone hears one alarm.
+  // A missed turn: the owner stays first and the card keeps flickering.
+  // The panel uses its own countdown, so alerts fire on time between updates. The worker's alert is the backup.
+
+  function soundOn() {
+    const d = !(config.flags && config.flags.soundDefault === false);
+    return !!store.get("sound", d);
+  }
+
+  // Sounds are made here with the Web Audio API: no sound file, no request.
+  const audio = {
+    ctx: null,
+    unlock() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!this.ctx) this.ctx = new AC();
+        if (this.ctx.state !== "running") {
+          const p = this.ctx.resume();
+          if (p && p.then) p.then(() => ui.render()).catch(() => {});
+        }
+      } catch {
+        // No sound on this browser: the flicker and the red flash still work.
+      }
+    },
+    ready() {
+      return !!this.ctx && this.ctx.state === "running";
+    },
+    // notes: [frequency, start (s), length (s), wave, volume]
+    play(notes) {
+      if (!this.ready()) return false;
+      try {
+        const t0 = this.ctx.currentTime + 0.02;
+        for (const [f, at, len, type, vol] of notes) {
+          const o = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          o.type = type;
+          o.frequency.setValueAtTime(f, t0 + at);
+          g.gain.setValueAtTime(0.0001, t0 + at);
+          g.gain.exponentialRampToValueAtTime(vol, t0 + at + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+          o.connect(g);
+          g.connect(this.ctx.destination);
+          o.start(t0 + at);
+          o.stop(t0 + at + len + 0.03);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+  const SOUNDS = {
+    ready: [
+      [880, 0, 0.12, "sine", 0.25],
+      [1320, 0.16, 0.2, "sine", 0.25],
+    ],
+    risk: [
+      [440, 0, 0.2, "square", 0.08],
+      [330, 0.25, 0.2, "square", 0.08],
+      [440, 0.5, 0.2, "square", 0.08],
+      [330, 0.75, 0.3, "square", 0.08],
+    ],
+  };
+  // Any tap or key on the page unlocks sound (browsers block it until then).
+  for (const evName of ["pointerdown", "keydown", "touchstart"]) {
+    document.addEventListener(
+      evName,
+      () => {
+        if (store.get("consent", null) === "accepted" && !audio.ready()) audio.unlock();
+      },
+      { capture: true, passive: true }
+    );
+  }
+
+  function alertPhase(st) {
+    if (!st || !st.chain || !st.chain.count) return null;
+    const tm = config.timings || {};
+    if (st.chain.timer == null) return st.alert || null;
+    const t = Math.max(0, st.chain.timer - (Date.now() - stateAt) / 1000);
+    if (t <= (tm.alarmAt != null ? tm.alarmAt : 30)) return "atRisk";
+    if (t <= (tm.flickerAt != null ? tm.flickerAt : 70)) return "getReady";
+    return null;
+  }
+
+  // Colors from the config styles (yourTurn, atRisk). Only plain color values are used.
+  function colorOf(v) {
+    const m = String(v || "").match(/#[0-9a-fA-F]{3,8}\b|rgba?\([0-9.,\s%]+\)/);
+    return m ? m[0] : null;
+  }
+
+  const alertState = { key: null, lastBeep: 0, alarmed: false };
+  function checkAlerts() {
+    const root = ui.root;
+    const st = ui.phase === "live" ? lastState : null;
+    const phase = alertPhase(st);
+    const first = st && st.slots ? st.slots[0] : null;
+
+    if (root) {
+      const styles = config.styles || {};
+      const turn = styles.yourTurn || {};
+      const vars = {
+        "--cq-turn-border": colorOf(turn.border),
+        "--cq-turn-bg": colorOf(turn.background),
+        "--cq-risk": colorOf((styles.atRisk || {}).color),
+      };
+      for (const [k, v] of Object.entries(vars)) if (v) root.style.setProperty(k, v);
+      root.classList.toggle("cq-risk", phase === "atRisk");
+      const flicker = !!first && (phase === "getReady" || phase === "atRisk" || (!!first.id && first.missed > 0));
+      for (const el of root.querySelectorAll(".cq-card.cq-turn")) if (el.getAttribute("data-i") !== "0" || !flicker) el.classList.remove("cq-turn");
+      const el = root.querySelector('.cq-card[data-i="0"]');
+      if (el && flicker) el.classList.add("cq-turn");
+    }
+
+    // Sounds: once per chain number for the alarm, every 10 s for the beep. A new hit starts over.
+    const key = st && st.chain ? st.chain.count : null;
+    if (key !== alertState.key) {
+      alertState.key = key;
+      alertState.lastBeep = 0;
+      alertState.alarmed = false;
+    }
+    if (!st || !first || !soundOn()) return;
+    const you = st.you || {};
+    const mine = !!first.owner && first.owner === you.name;
+    const everyone = (first.flags || []).includes("outsideNeeded");
+    const now = Date.now();
+    const every = ((config.timings && config.timings.beepRepeatSeconds) || 10) * 1000;
+    if (phase === "getReady" && (mine || everyone) && now - alertState.lastBeep >= every) {
+      if (audio.play(SOUNDS.ready)) alertState.lastBeep = now;
+    }
+    if (phase === "atRisk" && !alertState.alarmed) {
+      if (audio.play(SOUNDS.risk)) alertState.alarmed = true;
+    }
+  }
 
   function accept() {
     store.set("consent", "accepted");
+    audio.unlock(); // the Accept click counts as the tap that unlocks sound
     ui.render();
     if (onWarPage()) link.start();
   }

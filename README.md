@@ -15,9 +15,9 @@ https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/ch
 
 Needs CAT Script v3 with your API key set. Go to your faction war page and click Accept.
 
-## Current stage: Step 2 done (consent + login + settings), Step 3 (page readers) next
+## Current stage: Step 5 done (alerts), Step 6 (live termed war) next
 
-- `userscript/chain-queue.user.js`: the member script (consent, login, live link, Settings).
+- `userscript/chain-queue.user.js`: the member script (consent, login, live link, readers, queue panel, alerts, Settings).
 
 - `worker/src/index.js`: router (`/ping`, `/config`, `/login`, `/stream`, `/poll`, `/send`).
 - `worker/src/room.js`: war room, one SQLite Durable Object per faction.
