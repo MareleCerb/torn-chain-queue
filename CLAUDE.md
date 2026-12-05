@@ -11,7 +11,7 @@ Companion userscript to CAT Script v3 for Torn termed faction wars, plus a Cloud
 - `worker/src/index.js`: Cloudflare Worker router. Auto-deploys on push to `main` (Workers Builds). Live at https://torn-chain-queue.marelecerb.workers.dev
 - `worker/src/room.js`: `WarRoom` Durable Object (SQLite, one per faction). `rules.js`: pure game logic. `config.js`: data sent to scripts. Tests: `worker/test/` (`npm test`).
 - `wrangler.toml`: at repo root, worker name `torn-chain-queue` (must match the Cloudflare worker name).
-- `test-e2e/`: browser test of the userscript (fake Torn page, fake CAT key, local worker). See its README. Run it after every userscript change.
+- `test-e2e/`: browser test of the userscript (fake Torn page, fake CAT key, local worker) and `fixtures/` (trimmed saved Torn pages, also used by `worker/test/readers.test.js`). See its README. Run it after every userscript change.
 - `userscript/`: Tampermonkey / Torn PDA scripts. `chain-queue.user.js` is the member script. Installed from the raw GitHub URL, auto-update via `@updateURL`. Bump `@version` on every change.
 
 ## Non-negotiable rules

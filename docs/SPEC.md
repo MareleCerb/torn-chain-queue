@@ -78,10 +78,10 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 
 | State | Style |
 | --- | --- |
-| Normal | Default |
+| Normal | Graphite Deep card, Ash border |
 | Your turn | Flickering |
-| Bonus hit | Gold border + background |
-| Auto-switched to Outside | Orange dashed border + switch badge |
+| Bonus hit | Gold border, Bronze Ash background |
+| Auto-switched to Outside | Dust Gold dashed border + switch badge |
 | Taken by someone else | Grey, "taken by X" |
 | Lost fight | Red outline, "Lost vs target" |
 | AFK | Faded, AFK badge |
@@ -111,28 +111,48 @@ ToS table:
 4. The worker sends data and config only, never code. No eval, no remote JS.
 5. The worker URL is hardcoded and validated (must be `https://*.workers.dev`), so a bad URL can never become a relative request to torn.com.
 
-## Data sources (selectors, from saved pages on 2026-12-05)
+## Data sources (selectors, checked on saved pages 2026-12-05)
 
 These live in worker config so a CAT layout change is fixed without a reinstall.
+Saved pages: player list view (`#/war/rank`) and chain view (`#/war/chain`). Trimmed copies are in `test-e2e/fixtures/`.
 
-| Data | Selector | Example |
-| --- | --- | --- |
-| Panel anchor | `.faction-war` (insert our panel before it) | |
-| Chain count | `.chain-box-center-stat` | 214 |
-| Chain timer | `.chain-box-timeleft` | 03:45 |
-| Next bonus / claim | `#cat-bonus-claim-row` | Next bonus (250): unclaimed |
-| All faction calls | `.call-button[data-call-state]` | `other:RoelerNL:<callId>:online`, `my:Hashul:<callId>`, `none:locked` |
-| Called target | `data-cached-member-id`, `data-cached-member-name` on the call button | 4436707, OynxVale |
-| Enemy row | `li.enemy[data-cat-uid][data-cat-status]` | 4299724, offline |
-| Enemy status | `.status` inside the row | Okay, Hospital, UK |
-| Termed war flag | CAT's "Termed: Yes" text near the med deal block | Termed: Yes |
-| Kill feed (CAT users only) | `.cat-kf-line` with `.cat-kf-tag`, `.cat-kf-thief`, `.cat-kf-victim`, `.cat-kf-target` | STOLEN, Sk8trix |
-| Recent attacks (chain view only) | `.chain-attacks-list li` with `.attack-number`, `.honor-text` (left hitter, right target), `.respect .value`, `.time` | #217 KiwiGuy26 to AdvanceEPIC +4.05 |
+| Data | Selector | Example | Where |
+| --- | --- | --- | --- |
+| Panel anchor | `.faction-war` (insert our panel before it) | | Player list view only |
+| Chain count | `.chain-box-center-stat` | 398 | Both views |
+| Chain timer | `.chain-box-timeleft` | 04:35 | Both views |
+| Next bonus / claim | `#cat-bonus-claim-row` | Next bonus (500): unclaimed [claim] | Both views |
+| All faction calls | `.call-button[data-call-state]` | `other:RoelerNL:<callId>:online`, `my:Hashul:<callId>:`, `none:locked` | Player list view |
+| Called target | `data-cached-member-id`, `data-cached-member-name` on the call button | 4436707, OynxVale | Player list view |
+| Enemy row | `li.enemy[data-cat-uid][data-cat-status]` | 4299724, offline | Player list view |
+| Enemy status | class of `.status` in the row: `okay`, `hospital`, `traveling`, `abroad`, `jail`, `federal` (the text shows a countdown or a country, so we read the class) | `hospital` shows 00:18:45 | Player list view |
+| Our members | `li.your`, name in `.honor-text:not(.honor-text-svg)` | Hashul | Player list view |
+| Termed war flag | `#cat-war-status-bar` contains "Termed: Yes" | Termed: Yes | Player list view |
+| Kill feed (CAT users only) | `.cat-kf-line` with `.cat-kf-tag`, `.cat-kf-thief`, `.cat-kf-victim`, `.cat-kf-target`, time in `.cat-kf-ago[data-ts]` (ms) | STOLEN, Sk8trix | Both views |
+| Recent attacks | `.chain-attacks-list li`: `.attack-number` (`#217` or `--`), `.left-player` (hitter, faction in the `step=profile&ID=` link), `.right-player` (target), `.respect .value`, `.time` (`33 s`, `3 m`), `.link a` (attack log, used as the row key) | #217 KiwiGuy26 to AdvanceEPIC +4.05 | Chain view only |
 
 Hit detection layers (merged by the worker, deduplicated by chain number):
 1. Chain count goes up: slot done (always visible).
 2. CAT kill feed: who hit (CAT users).
-3. Recent attacks: who hit (everyone) + failed attacks (`--` rows). Only when someone has the chain view open.
+3. Recent attacks: who hit (everyone) + failed attacks (`--` rows, negative respect in the saved page). Only when someone has the chain view open.
+
+## Readers (member script)
+
+- One MutationObserver on the page (nodes, text, and the `data-call-state`, `class`, `data-cat-status` attributes). Each burst of changes is read once, 250 ms later.
+- Readers start only after Accept, once the live link is up. They run on every war view (rank and chain), even where the panel is not shown.
+- `chain`: sent when the count, bonus or claimer changes, or the timer drifts 3 s or more from the expected countdown. A bonus claimer shown as "you" is sent as the member's own name.
+- `calls`: full list, sent only when it changes. Never sent when the page has no Call buttons (chain view), so a member on the chain view cannot wipe the queue.
+- `targets`: only the enemies whose status changed. Never sent without an enemy list.
+- `hit` from the kill feed: only lines with a CAT time in the last 60 s, and only when the hitter is one of our members (names from `li.your`, CAT callers and the member's own name, remembered between views).
+- `hit` from Recent attacks: only rows whose hitter's faction is ours. Numbered rows down to 2 below the chain count. `--` rows with negative respect from the last 90 s are sent as `result: "lost"`.
+- Every message is sent once per member. Full picture resent after each reconnect and every 10 min.
+- Status line under the panel title shows what the readers see ("Reading: chain 398, 5 calls, 20 enemies, ...") so a broken selector shows up in game.
+- Termed flag: read and shown in the status line only (the panel shows in every war).
+
+## Look
+
+- Colors: The Great Stag palette (Obsidian, Carbon, Graphite, Ash neutrals; Bone and Mist text; Gold accent used sparingly). Full list in `CONFIG.palette`.
+- Footer on the panel: "Built by Hashul [4514625] @ The Great Stag". Name and ID link to https://www.torn.com/profiles.php?XID=4514625, "The Great Stag" links to https://www.thegreatstag.com/.
 
 ## Endpoints (worker)
 

@@ -4,6 +4,7 @@ const fs = require("fs");
 const SCRIPT = fs.readFileSync(process.argv[2], "utf8");
 const LOCAL = "http://127.0.0.1:8787";
 const WORKER = "https://torn-chain-queue.marelecerb.workers.dev";
+const FIX = (name) => fs.readFileSync(require("path").join(__dirname, "fixtures", name), "utf8");
 const PAGE = `<html><head></head><body><div id="top">Torn</div><div class="faction-war">ENEMY LIST</div></body></html>`;
 const out = (...a) => console.log(...a);
 let failures = 0;
@@ -34,12 +35,15 @@ const SHIM = (catKey, pda) => `
   };
 `;
 
-async function newPage(browser, { catKey, pda } = {}) {
+async function newPage(browser, { catKey, pda, html, hash } = {}) {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   const aborts = {};
+  // Every message the script sends to /send, for the reader checks.
+  page.sent = [];
   page.on("console", (m) => { if (/ChainQueue/.test(m.text())) out("   console:", m.text()); });
   await page.exposeFunction("gmFetch", async (d) => {
+    if (/\/send$/.test(d.url)) { try { page.sent.push(JSON.parse(d.data)); } catch (e) {} }
     try {
       const r = await fetch(d.url.replace(WORKER, LOCAL), { method: d.method, headers: d.headers, body: d.data });
       return { status: r.status, responseText: await r.text() };
@@ -58,9 +62,9 @@ async function newPage(browser, { catKey, pda } = {}) {
       await page.evaluate((id) => { try { window.__gmStreams[id].ctl.close(); } catch (e) {} }, id).catch(() => {});
     } catch (e) {}
   });
-  await page.route("https://www.torn.com/**", (route) => route.fulfill({ contentType: "text/html", body: PAGE }));
+  await page.route("https://www.torn.com/**", (route) => route.fulfill({ contentType: "text/html", body: html || PAGE }));
   await page.addInitScript(SHIM(catKey, pda));
-  await page.goto("https://www.torn.com/factions.php?step=your#/war/rank");
+  await page.goto("https://www.torn.com/factions.php?step=your&type=1" + (hash || "#/war/rank"));
   await page.addScriptTag({ content: SCRIPT });
   return page;
 }
@@ -77,7 +81,8 @@ async function api(path, token, body) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  // CHROME_PATH: use an already installed Chromium when the Playwright version has no browser of its own.
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 
   out("--- 1. consent screen, nothing sent before Accept");
   const p = await newPage(browser, { catKey: "AAAAAAAAAAAAAAAA" });
@@ -142,6 +147,98 @@ async function api(path, token, body) {
   await p.click("#chain-queue .cq-head");
   t = await text(p);
   check(!/Connected/.test(t) && /show/.test(t), "header click collapses the panel");
+
+  out("--- 8. readers: player list view (saved page)");
+  // Hashul is in a separate test faction (60000), so this room starts empty.
+  const rank = await newPage(browser, { catKey: "DDDDDDDDDDDDDDDD", html: FIX("war-rank.html") });
+  await rank.click("text=Accept");
+  t = await waitText(rank, /Reading: chain 398/);
+  check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, termed war\./.test(t), "status line shows what the readers see");
+  check(/Built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown");
+  check(await rank.evaluate(() => {
+    const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
+    return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
+  }), "tagline links to the profile and to The Great Stag");
+  await rank.waitForTimeout(1500);
+  const types = (pg) => pg.sent.map((m) => m.type);
+  const count = (pg, ty) => pg.sent.filter((m) => m.type === ty).length;
+  check(count(rank, "chain") === 1 && count(rank, "calls") === 1 && count(rank, "targets") === 1, "first read sends chain, calls and targets once each (" + types(rank).join(",") + ")");
+  check(count(rank, "hit") === 0, "old kill feed line (hours ago) is not sent as a hit");
+  const chainMsg = rank.sent.find((m) => m.type === "chain");
+  check(chainMsg.count === 398 && chainMsg.timer === 275 && chainMsg.nextBonus === 500 && chainMsg.claimer === null, "chain message: count, timer, bonus");
+  check(rank.sent.find((m) => m.type === "targets").targets.length === 20, "all 20 enemy statuses sent the first time");
+  const hashul = await api("/login", null, { key: "DDDDDDDDDDDDDDDD" });
+  let st = await api("/poll", hashul.token);
+  check(st.chain.count === 398 && st.queued === 5, "worker: chain 398 and the 5 CAT calls queued");
+  await rank.locator("#chain-queue").screenshot({ path: "/tmp/cq-3-reading.png" });
+
+  // The timer counts down like Torn does: no chain message while it matches the worker's own countdown.
+  await rank.evaluate(() => {
+    const el = document.querySelector(".chain-box-timeleft");
+    let left = 275 - 2;
+    window.__cd = setInterval(() => { left -= 1; el.textContent = "0" + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"); }, 1000);
+  });
+  rank.sent.length = 0;
+  await rank.waitForTimeout(4500);
+  check(count(rank, "chain") === 0, "a normal countdown sends nothing (" + types(rank).join(",") + ")");
+  await rank.evaluate(() => { clearInterval(window.__cd); document.querySelector(".chain-box-timeleft").textContent = "05:00"; });
+  await rank.waitForTimeout(800);
+  check(count(rank, "chain") === 1, "timer jump of 3 s or more sends the chain once");
+
+  rank.sent.length = 0;
+  await rank.evaluate(() => {
+    const b = document.querySelector('.call-button[data-cached-member-name="LockeCole"]');
+    b.setAttribute("data-call-state", "other:Grimmire:aaaaaaaa-1111-2222-3333-444444444444:online");
+  });
+  await rank.waitForTimeout(800);
+  const callsMsg = rank.sent.find((m) => m.type === "calls");
+  check(callsMsg && callsMsg.calls.length === 6 && callsMsg.calls.some((c) => c.caller === "Grimmire" && c.targetId === 3678388), "a new call sends the full call list");
+  st = await api("/poll", hashul.token);
+  check(st.queued === 6, "worker: Grimmire's call joined the queue");
+
+  rank.sent.length = 0;
+  await rank.evaluate(() => {
+    const s = document.querySelector('li.enemy[data-cat-uid="3678388"] .status');
+    s.classList.remove("okay", "ok"); s.classList.add("hospital", "not-ok"); s.textContent = "00:30:00";
+  });
+  await rank.waitForTimeout(800);
+  const tMsg = rank.sent.find((m) => m.type === "targets");
+  check(tMsg && tMsg.targets.length === 1 && tMsg.targets[0].id === 3678388 && tMsg.targets[0].status === "Hospital", "only the enemy that changed is sent");
+
+  rank.sent.length = 0;
+  await rank.evaluate(() => {
+    const box = document.querySelector(".cat-kf-list");
+    const line = (thief, target) => `<div class="cat-kf-line"><span class="cat-kf-tag">HIT</span><b class="cat-kf-thief">${thief}</b> hit <b class="cat-kf-target">${target}</b><span class="cat-kf-meta"> · <span class="cat-kf-ago" data-ts="${Date.now()}">now</span></span></div>`;
+    box.insertAdjacentHTML("afterbegin", line("Sk8trix", "OynxVale") + line("SomeEnemy", "Hashul"));
+    const c = document.querySelector(".chain-box-center-stat"); c.textContent = "399";
+  });
+  await rank.waitForTimeout(800);
+  const hits = rank.sent.filter((m) => m.type === "hit");
+  check(hits.length === 1 && hits[0].hitter === "Sk8trix" && hits[0].n === null && hits[0].target === "OynxVale", "fresh kill feed hit by our member sent, enemy's ignored");
+  check(rank.sent.some((m) => m.type === "chain" && m.count === 399), "chain count going up is sent");
+  check(rank.sent.every((m) => m.type !== "calls"), "unchanged calls are not sent again");
+
+  out("--- 9. readers: chain view (saved page)");
+  const chainHtml = FIX("war-chain.html").replace(/step=profile&amp;ID=50424/g, "step=profile&amp;ID=60000");
+  const cv = await newPage(browser, { catKey: "DDDDDDDDDDDDDDDD", html: chainHtml, hash: "#/war/chain" });
+  // Make hit #216 look like an enemy faction's hit: it must not be reported.
+  await cv.evaluate(() => {
+    const row = [...document.querySelectorAll(".chain-attacks-list li")].find((r) => r.querySelector(".attack-number").textContent === "#216");
+    row.querySelector(".left-player a[href*='step=profile']").setAttribute("href", "https://www.torn.com/factions.php?step=profile&ID=51569");
+  });
+  check(!(await cv.evaluate(() => !!document.querySelector("#chain-queue"))), "no panel on the chain view (no player list to sit above)");
+  await cv.evaluate(() => window.GM_setValue("cq_consent", "accepted"));
+  await cv.evaluate(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
+  const end = Date.now() + 10000;
+  while (Date.now() < end && !cv.sent.some((m) => m.type === "hit")) await cv.waitForTimeout(250);
+  await cv.waitForTimeout(1000);
+  check(count(cv, "calls") === 0 && count(cv, "targets") === 0, "chain view sends no calls and no targets (would wipe the list)");
+  check(count(cv, "chain") === 1, "chain view still sends the chain box");
+  const cvHits = cv.sent.filter((m) => m.type === "hit");
+  const nums = cvHits.filter((m) => m.result === "hit").map((m) => m.n).sort();
+  check(JSON.stringify(nums) === "[215,217]", "recent numbered hits by our faction sent, enemy row and old rows skipped (" + nums + ")");
+  const lostHits = cvHits.filter((m) => m.result === "lost").map((m) => m.hitter).sort();
+  check(JSON.stringify(lostHits) === '["Grimmire","NATENIGHTMARE"]', "failed attacks from the last 90 s sent as lost (" + lostHits + ")");
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");

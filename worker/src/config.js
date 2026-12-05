@@ -3,13 +3,14 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-05.2",
+  version: "2026-12-05.3",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
   catKeyStorage: ["cat_api_key_script", "cat_torn_api_key"],
 
-  // CAT and Torn selectors, read from saved pages on 2026-12-05.
+  // CAT and Torn selectors, checked against the saved pages of 2026-12-05
+  // (player list view #/war/rank and chain view #/war/chain).
   selectors: {
     panelAnchor: ".faction-war",
     chainCount: ".chain-box-center-stat",
@@ -24,17 +25,35 @@ export const CONFIG = {
     enemyIdAttr: "data-cat-uid",
     enemyOnlineAttr: "data-cat-status",
     enemyStatus: ".status",
+    // The status cell shows a hospital countdown ("00:18:45") or a country, so we read its class.
+    statusClasses: {
+      okay: "Okay",
+      hospital: "Hospital",
+      traveling: "Traveling",
+      abroad: "Abroad",
+      jail: "Jail",
+      federal: "Federal",
+    },
+    ownRow: "li.your",
+    playerName: ".honor-text:not(.honor-text-svg)",
+    factionLink: 'a[href*="step=profile"]',
+    warStatusBar: "#cat-war-status-bar",
     termedFlagText: "Termed: Yes",
     killFeedLine: ".cat-kf-line",
     killFeedTag: ".cat-kf-tag",
     killFeedThief: ".cat-kf-thief",
     killFeedVictim: ".cat-kf-victim",
     killFeedTarget: ".cat-kf-target",
+    killFeedTime: ".cat-kf-ago",
+    killFeedTimeAttr: "data-ts",
     attacksRow: ".chain-attacks-list li",
     attacksNumber: ".attack-number",
+    attacksLeft: ".left-player",
+    attacksRight: ".right-player",
     attacksNames: ".honor-text",
     attacksRespect: ".respect .value",
     attacksTime: ".time",
+    attacksLink: ".link a",
   },
 
   timings: {
@@ -53,6 +72,11 @@ export const CONFIG = {
     heartbeatSeconds: 20, // desktop stream: keep-alive ping
     sessionHours: 24, // login token lifetime (the API key is checked once per day)
     reportTimerDriftSeconds: 3, // scripts resend the timer only when it drifts this much
+    readDelayMs: 250, // scripts read the page this long after it changes (one read per burst)
+    killFeedMaxAgeSeconds: 60, // kill feed lines older than this are history, not news
+    lostMaxAgeSeconds: 90, // failed attacks ("--" in Recent attacks) older than this are ignored
+    attacksBehind: 2, // Recent attacks: report numbered hits down to this far below the chain count
+    resyncMinutes: 10, // scripts resend their full picture this often (and after every reconnect)
   },
 
   slots: { min: 5, max: 10, buffer: 2 },
@@ -67,12 +91,49 @@ export const CONFIG = {
     fullControl: ["Leader", "Co-leader"],
   },
 
+  // The Great Stag palette. Panel and cards draw only with these.
+  palette: {
+    obsidianDeep: "#050505",
+    obsidian: "#0D0D0D",
+    carbonDeep: "#0F0F0F",
+    carbon: "#141414",
+    carbonLift: "#202020",
+    graphiteDeep: "#171717",
+    graphite: "#1C1C1C",
+    graphiteSoft: "#232323",
+    graphiteLight: "#2C2C2C",
+    ashDeep: "#242424",
+    ash: "#2A2A2A",
+    ashSoft: "#333333",
+    ashLight: "#3D3D3D",
+    bone: "#F5F5F5",
+    boneSoft: "#E8E8E8",
+    boneDim: "#DCDCDC",
+    mistLight: "#B5B5B5",
+    mist: "#A0A0A0",
+    mistDim: "#8A8A8A",
+    mistFaint: "#6F6F6F",
+    goldLightest: "#F2D98A",
+    goldLight: "#E8C96A",
+    gold: "#C9A84C",
+    goldRich: "#B8963F",
+    goldDark: "#8A6F2E",
+    goldDeep: "#5F4B1F",
+    bronzeAsh: "#3A3326",
+    mutedGold: "#7A6A3A",
+    dustGold: "#A08F5A",
+    steelDark: "#1A1D20",
+    steel: "#23272B",
+    steelLight: "#2F343A",
+  },
+
   styles: {
-    normal: {},
-    yourTurn: { animation: "flicker" },
-    bonus: { border: "2px solid #d4a017", background: "#fff4cc" },
-    autoSwitched: { border: "2px dashed #f08c00", badge: "switched" },
-    taken: { background: "#e9ecef", color: "#868e96" },
+    normal: { background: "#171717", border: "1px solid #2A2A2A", color: "#B5B5B5" },
+    yourTurn: { animation: "flicker", border: "1px solid #C9A84C", background: "#232323" },
+    bonus: { border: "2px solid #C9A84C", background: "#3A3326" },
+    autoSwitched: { border: "2px dashed #A08F5A", badge: "switched" },
+    taken: { background: "#171717", color: "#6F6F6F" },
+    // Red is outside the palette: kept for the two danger states until the owner decides.
     lost: { outline: "2px solid #e03131" },
     afk: { opacity: 0.45, badge: "AFK" },
     atRisk: { animation: "panelFlash", color: "#e03131" },

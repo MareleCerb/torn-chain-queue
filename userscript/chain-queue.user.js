@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.2.1
+// @version      0.3.0
 // @description  Companion to CAT Script v3: a shared chain hit queue above the faction war list. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -24,7 +24,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.2.1";
+  const VERSION = "0.3.0";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -102,6 +102,398 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  /* READERS:BEGIN */
+  // Page readers. Pure: they look at the page and return what they see. They never click,
+  // never change the page and never send anything. The tests run this block on saved pages.
+  const Readers = (() => {
+    const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+    const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
+    function parseCount(s) {
+      const d = String(s == null ? "" : s).replace(/[^0-9]/g, "");
+      return d ? Number(d) : null;
+    }
+
+    // "04:35" or "1:02:03" to seconds.
+    function parseTimer(s) {
+      const m = String(s == null ? "" : s).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+      if (!m) return null;
+      return m[3] != null ? +m[1] * 3600 + +m[2] * 60 + +m[3] : +m[1] * 60 + +m[2];
+    }
+
+    // "Next bonus (250): unclaimed [claim]" or "Next bonus (250): Hashul [unclaim]".
+    function parseBonus(s) {
+      const t = String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+      const m = t.match(/\((\d[\d,]*)\)\s*:?\s*(.*)$/);
+      if (!m) return null;
+      let rest = m[2].replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+      let claimer = null;
+      if (rest && !/^unclaimed\b/i.test(rest)) {
+        rest = rest.replace(/^(claimed\s+by|claimed|by)\s*:?\s*/i, "");
+        const nm = rest.match(/[A-Za-z0-9_-]{1,32}/);
+        claimer = nm ? nm[0] : null;
+      }
+      return { nextBonus: parseCount(m[1]), claimer };
+    }
+
+    // "33 s", "3 m", "1 h" to seconds.
+    function parseAge(s) {
+      const m = String(s == null ? "" : s).trim().match(/^(\d+)\s*([smhd])/i);
+      if (!m) return null;
+      return +m[1] * { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()];
+    }
+
+    // CAT call state: "other:RoelerNL:<callId>:online", "my:Hashul:<callId>:", "none:locked".
+    function parseCallState(s) {
+      const parts = String(s == null ? "" : s).split(":");
+      if (parts[0] !== "my" && parts[0] !== "other") return null;
+      const caller = parts[1];
+      const callId = parts[2];
+      if (!NAME_RE.test(caller || "") || !/^[A-Za-z0-9-]{1,64}$/.test(callId || "")) return null;
+      return { mine: parts[0] === "my", caller, callId };
+    }
+
+    function statusOf(el, classes) {
+      if (!el) return null;
+      for (const c of el.classList) if (classes && classes[c]) return classes[c];
+      const t = txt(el);
+      if (/^okay$/i.test(t)) return "Okay";
+      return el.classList.contains("ok") ? "Okay" : "Busy";
+    }
+
+    function playerName(el, sel) {
+      if (!el) return null;
+      const n = txt(el.querySelector(sel.playerName || ".honor-text:not(.honor-text-svg)"));
+      return NAME_RE.test(n) ? n : null;
+    }
+
+    function factionId(el, sel) {
+      const a = el && el.querySelector(sel.factionLink || 'a[href*="step=profile"]');
+      const m = a && (a.getAttribute("href") || "").match(/[?&]ID=(\d+)/);
+      return m ? Number(m[1]) : null;
+    }
+
+    // Chain box: count, timer, next bonus and claimer. Null if the chain box is not on the page.
+    function chain(doc, sel) {
+      const count = parseCount(txt(doc.querySelector(sel.chainCount)));
+      const timer = parseTimer(txt(doc.querySelector(sel.chainTimer)));
+      if (count == null || timer == null) return null;
+      const out = { count, timer };
+      const row = sel.bonusClaimRow && doc.querySelector(sel.bonusClaimRow);
+      const b = row && parseBonus(txt(row));
+      if (b) {
+        out.nextBonus = b.nextBonus;
+        out.claimer = b.claimer;
+      }
+      return out;
+    }
+
+    // Every CAT call on the page. Null when there are no call buttons (chain view, CAT not loaded).
+    function calls(doc, sel) {
+      const buttons = doc.querySelectorAll(sel.callButton);
+      if (!buttons.length) return null;
+      const out = [];
+      const seen = new Set();
+      for (const b of buttons) {
+        const c = parseCallState(b.getAttribute(sel.callStateAttr || "data-call-state"));
+        if (!c || seen.has(c.callId)) continue;
+        const targetId = parseCount(b.getAttribute(sel.calledTargetIdAttr));
+        const targetName = b.getAttribute(sel.calledTargetNameAttr);
+        if (!targetId || !NAME_RE.test(targetName || "")) continue;
+        seen.add(c.callId);
+        out.push({ callId: c.callId, caller: c.caller, targetId, targetName, mine: c.mine });
+      }
+      return out;
+    }
+
+    // Enemy statuses. Null when the enemy list is not on the page.
+    function targets(doc, sel) {
+      const rows = doc.querySelectorAll(sel.enemyRow);
+      if (!rows.length) return null;
+      const out = [];
+      for (const r of rows) {
+        const id = parseCount(r.getAttribute(sel.enemyIdAttr || "data-cat-uid"));
+        const status = statusOf(r.querySelector(sel.enemyStatus), sel.statusClasses);
+        if (id && status) out.push({ id, status });
+      }
+      return out;
+    }
+
+    // Names of our own faction members (player list view only).
+    function members(doc, sel) {
+      const out = [];
+      for (const r of doc.querySelectorAll(sel.ownRow || "li.your")) {
+        const n = playerName(r, sel);
+        if (n) out.push(n);
+      }
+      return out;
+    }
+
+    // CAT kill feed lines. ts = when CAT says it happened (ms), or null.
+    function killFeed(doc, sel) {
+      const out = [];
+      for (const line of doc.querySelectorAll(sel.killFeedLine)) {
+        const hitter = txt(line.querySelector(sel.killFeedThief)) || txt(line.querySelector("b"));
+        const target = txt(line.querySelector(sel.killFeedTarget));
+        if (!NAME_RE.test(hitter)) continue;
+        const victim = txt(line.querySelector(sel.killFeedVictim)).replace(/'s$/, "");
+        const tsEl = line.querySelector(sel.killFeedTime);
+        const ts = tsEl ? Number(tsEl.getAttribute(sel.killFeedTimeAttr || "data-ts")) || null : null;
+        const tag = txt(line.querySelector(sel.killFeedTag)).toUpperCase();
+        out.push({
+          key: [tag, hitter, victim, target, ts].join("|"),
+          tag,
+          hitter,
+          victim: NAME_RE.test(victim) ? victim : null,
+          target: NAME_RE.test(target) ? target : null,
+          ts,
+        });
+      }
+      return out;
+    }
+
+    // Recent attacks (chain view only). n = chain number, null for "--" rows (failed attacks).
+    function attacks(doc, sel) {
+      const out = [];
+      for (const r of doc.querySelectorAll(sel.attacksRow)) {
+        const numText = txt(r.querySelector(sel.attacksNumber));
+        const n = /^#\d/.test(numText) ? parseCount(numText) : null;
+        const left = r.querySelector(sel.attacksLeft);
+        const right = r.querySelector(sel.attacksRight);
+        const hitter = playerName(left, sel);
+        if (!hitter) continue;
+        const respect = parseFloat(txt(r.querySelector(sel.attacksRespect)).replace(/[^0-9.+-]/g, ""));
+        const link = r.querySelector(sel.attacksLink);
+        const href = link ? link.getAttribute("href") || "" : "";
+        out.push({
+          key: href || [numText, hitter, txt(r.querySelector(sel.attacksTime))].join("|"),
+          n,
+          hitter,
+          hitterFaction: factionId(left, sel),
+          target: playerName(right, sel),
+          respect: Number.isFinite(respect) ? respect : null,
+          ageSec: parseAge(txt(r.querySelector(sel.attacksTime))),
+          lost: n == null,
+        });
+      }
+      return out;
+    }
+
+    // CAT's war status bar says "Termed: Yes". Null when the bar is not on the page.
+    function termed(doc, sel) {
+      const bar = doc.querySelector(sel.warStatusBar || "#cat-war-status-bar");
+      if (!bar) return null;
+      const want = String(sel.termedFlagText || "Termed: Yes").replace(/\s+/g, " ").toLowerCase();
+      return txt(bar).toLowerCase().includes(want);
+    }
+
+    return { parseCount, parseTimer, parseBonus, parseAge, parseCallState, chain, calls, targets, members, killFeed, attacks, termed };
+  })();
+  /* READERS:END */
+
+  // ---------- reporter: reads the page, sends only what changed ----------
+  // Runs only after Accept, while the live link is up. Duplicate reports from many members are fine:
+  // the worker merges them (calls by callId, hits by chain number).
+  const reporter = {
+    running: false,
+    timer: null,
+    last: {},
+    sentKeys: new Set(),
+    baseline: false,
+    resyncAt: 0,
+    busy: false,
+    outbox: [],
+    seen: null, // what the readers saw last time, for the status line
+
+    start() {
+      if (this.running) return;
+      this.running = true;
+      this.resync();
+      this.schedule();
+    },
+
+    stop() {
+      this.running = false;
+      clearTimeout(this.timer);
+      this.timer = null;
+      this.outbox = [];
+    },
+
+    // Forget what we sent, so the next read sends the full picture again.
+    resync() {
+      this.last = {};
+      this.resyncAt = Date.now();
+    },
+
+    resyncIfDue() {
+      const mins = (config.timings && config.timings.resyncMinutes) || 10;
+      if (Date.now() - this.resyncAt > mins * 60000) this.resync();
+    },
+
+    schedule() {
+      if (!this.running || this.timer) return;
+      const delay = (config.timings && config.timings.readDelayMs) || 250;
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        try {
+          this.read();
+        } catch (e) {
+          console.warn(TAG, "read failed", e);
+        }
+      }, delay);
+    },
+
+    knownMembers(doc, sel, callList) {
+      const set = new Set(store.get("members", []));
+      const before = set.size;
+      for (const n of Readers.members(doc, sel)) set.add(n);
+      for (const c of callList || []) set.add(c.caller);
+      const s = store.get("session", {});
+      if (s.name) set.add(s.name);
+      if (set.size !== before) store.set("members", [...set].slice(-300));
+      return set;
+    },
+
+    read() {
+      const sel = config.selectors || {};
+      if (!sel.chainCount || !this.running) return;
+      const t = config.timings || {};
+      const doc = document;
+      const now = Date.now();
+      const session = store.get("session", {});
+      const ourFaction = session.faction && session.faction.id;
+      this.resyncIfDue();
+
+      // Chain box: send when the count or bonus changes, or the timer drifts 3 s or more.
+      const c = Readers.chain(doc, sel);
+      if (c) {
+        const L = this.last.chain;
+        const expected = L ? Math.max(0, L.timer - (now - L.at) / 1000) : null;
+        const drift = (t.reportTimerDriftSeconds || 3);
+        const changed =
+          !L || c.count !== L.count || c.nextBonus !== L.nextBonus || c.claimer !== L.claimer || Math.abs(c.timer - expected) >= drift;
+        if (changed) {
+          this.last.chain = { ...c, at: now };
+          const msg = { type: "chain", count: c.count, timer: c.timer };
+          if ("nextBonus" in c) {
+            msg.nextBonus = c.nextBonus;
+            msg.claimer = c.claimer && /^(you|me)$/i.test(c.claimer) ? session.name || null : c.claimer;
+          }
+          this.post("chain", msg);
+        }
+      }
+
+      // Calls: the full list, only when it changed.
+      const callList = Readers.calls(doc, sel);
+      if (callList) {
+        const calls = callList.map(({ callId, caller, targetId, targetName }) => ({ callId, caller, targetId, targetName }));
+        const key = JSON.stringify([...calls].sort((a, b) => (a.callId < b.callId ? -1 : 1)));
+        if (key !== this.last.calls) {
+          this.last.calls = key;
+          this.post("calls", { type: "calls", calls });
+        }
+      }
+
+      // Enemy statuses: only the ones that changed.
+      const tg = Readers.targets(doc, sel);
+      if (tg) {
+        const prev = this.last.targets || {};
+        const changedTargets = tg.filter((x) => prev[x.id] !== x.status);
+        if (changedTargets.length) {
+          this.last.targets = { ...prev, ...Object.fromEntries(tg.map((x) => [x.id, x.status])) };
+          this.post("targets", { type: "targets", targets: changedTargets });
+        }
+      }
+
+      // Hits: CAT kill feed and Recent attacks. Only hits by our own faction, only fresh ones.
+      const members = this.knownMembers(doc, sel, callList);
+      const kf = Readers.killFeed(doc, sel);
+      const maxAge = (t.killFeedMaxAgeSeconds || 60) * 1000;
+      for (const line of kf) {
+        if (this.sentKeys.has(line.key)) continue;
+        // A line with no time is news only if it appeared after we started reading.
+        const fresh = line.ts ? Math.abs(now - line.ts) <= maxAge : this.baseline;
+        this.sentKeys.add(line.key);
+        if (!fresh) continue;
+        if (members.size && !members.has(line.hitter)) continue;
+        this.post("hit", { type: "hit", n: null, hitter: line.hitter, target: line.target, result: "hit" });
+      }
+
+      const rows = Readers.attacks(doc, sel);
+      const count = c ? c.count : this.last.chain ? this.last.chain.count : null;
+      const behind = t.attacksBehind == null ? 2 : t.attacksBehind;
+      const lostAge = t.lostMaxAgeSeconds || 90;
+      for (const r of rows) {
+        if (this.sentKeys.has(r.key)) continue;
+        this.sentKeys.add(r.key);
+        if (ourFaction && r.hitterFaction !== ourFaction) continue;
+        if (r.lost) {
+          if (r.ageSec == null || r.ageSec > lostAge) continue;
+          if (r.respect != null && r.respect >= 0) continue;
+          this.post("hit", { type: "hit", n: null, hitter: r.hitter, target: r.target, result: "lost" });
+        } else {
+          if (count != null && r.n < count - behind) continue;
+          this.post("hit", { type: "hit", n: r.n, hitter: r.hitter, target: r.target, result: "hit" });
+        }
+      }
+      if (this.sentKeys.size > 2000) this.sentKeys = new Set([...this.sentKeys].slice(-500));
+      this.baseline = true;
+
+      const seen = {
+        chain: c ? c.count : null,
+        calls: callList ? callList.length : null,
+        enemies: tg ? tg.length : null,
+        feed: kf.length,
+        attacks: rows.length,
+        termed: Readers.termed(doc, sel),
+      };
+      if (JSON.stringify(seen) !== JSON.stringify(this.seen)) {
+        this.seen = seen;
+        ui.render();
+      }
+    },
+
+    // Queue one message. A newer chain, calls or targets message replaces an older one not sent yet.
+    post(kind, msg) {
+      if (kind === "chain" || kind === "calls") this.outbox = this.outbox.filter((m) => m.kind !== kind);
+      if (kind === "targets") {
+        const old = this.outbox.find((m) => m.kind === "targets");
+        if (old) {
+          const byId = new Map(old.msg.targets.map((x) => [x.id, x]));
+          for (const x of msg.targets) byId.set(x.id, x);
+          old.msg.targets = [...byId.values()];
+          return this.flush();
+        }
+      }
+      this.outbox.push({ kind, msg });
+      this.flush();
+    },
+
+    async flush() {
+      if (this.busy) return;
+      this.busy = true;
+      try {
+        while (this.running && this.outbox.length) {
+          const { kind, msg } = this.outbox.shift();
+          let r;
+          try {
+            r = await send(msg);
+          } catch {
+            r = { ok: false, error: "network" };
+          }
+          if (!r.ok) {
+            console.warn(TAG, "send", kind, "failed:", r.error);
+            // Send the full picture again on the next read.
+            if (kind !== "hit") delete this.last[kind];
+            if (r.error === "network" || r.error === "unauthorized") break;
+          }
+        }
+      } finally {
+        this.busy = false;
+      }
+    },
+  };
+
   // ---------- CAT's key (read only after consent, never stored by Chain Queue) ----------
   function readCatKey() {
     for (const name of config.catKeyStorage || []) {
@@ -151,6 +543,7 @@
     stop() {
       this.active = false;
       this.gen += 1;
+      reporter.stop();
       if (this.req && this.req.abort) this.req.abort();
       this.req = null;
     },
@@ -160,6 +553,8 @@
         try {
           await ensureSession();
           if (ui.phase !== "live") ui.set("connecting");
+          // A new connection: send the full page picture again (the worker may have restarted).
+          reporter.resync();
           if (this.mode === "stream") await this.stream(gen);
           else await this.poll(gen);
           this.backoff = 0;
@@ -286,6 +681,7 @@
     link.version = st.version;
     if (st.configVersion && config.version && st.configVersion !== config.version) loadConfig();
     ui.set("live");
+    reporter.start();
   }
 
   async function loadConfig() {
@@ -316,19 +712,29 @@
     return el;
   }
 
+  // The Great Stag palette: neutrals first, gold kept for the main action and small accents.
   const css = `
-#chain-queue{margin:8px 0;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:6px;font:13px Arial,sans-serif}
-#chain-queue .cq-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;font-weight:bold;user-select:none}
-#chain-queue .cq-body{padding:0 12px 12px}
+#chain-queue{margin:8px 0;background:#141414;color:#B5B5B5;border:1px solid #2A2A2A;border-left:2px solid #C9A84C;border-radius:6px;font:13px Arial,sans-serif}
+#chain-queue .cq-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;font-weight:bold;user-select:none;color:#F5F5F5;background:#0F0F0F;border-radius:6px}
+#chain-queue .cq-head:hover{background:#181818}
+#chain-queue .cq-body{padding:4px 12px 10px}
+#chain-queue b{color:#E8E8E8}
 #chain-queue table{border-collapse:collapse;margin:8px 0;width:100%}
-#chain-queue td{border:1px solid #444;padding:4px 8px;vertical-align:top;color:#ddd;font:13px Arial,sans-serif}
-#chain-queue td:first-child{color:#aaa;width:38%}
-#chain-queue button{background:#333;color:#eee;border:1px solid #666;border-radius:4px;padding:5px 12px;margin:4px 6px 0 0;cursor:pointer}
-#chain-queue button.cq-main{background:#2f6f3e;border-color:#3f8f50}
-#chain-queue .cq-muted{color:#999;font-size:12px}
-#chain-queue .cq-err{color:#ff8787}
-#chain-queue label{display:block;margin:3px 0}
-#chain-queue textarea{width:100%;min-height:48px;background:#111;color:#ddd;border:1px solid #555;border-radius:4px}
+#chain-queue td{border:1px solid #2A2A2A;padding:4px 8px;vertical-align:top;color:#B5B5B5;background:#171717;font:13px Arial,sans-serif}
+#chain-queue td:first-child{color:#A0A0A0;width:38%}
+#chain-queue button{background:#1C1C1C;color:#E8E8E8;border:1px solid #3D3D3D;border-radius:4px;padding:5px 12px;margin:4px 6px 0 0;cursor:pointer}
+#chain-queue button:hover{background:#2C2C2C}
+#chain-queue button.cq-main{background:#C9A84C;color:#0D0D0D;border-color:#B8963F;font-weight:bold}
+#chain-queue button.cq-main:hover{background:#E8C96A}
+#chain-queue button.cq-main:active{background:#8A6F2E}
+#chain-queue .cq-muted{color:#8A8A8A;font-size:12px}
+#chain-queue .cq-err{color:#E8C96A}
+#chain-queue label{display:block;margin:3px 0;color:#B5B5B5}
+#chain-queue input[type=checkbox]{accent-color:#C9A84C}
+#chain-queue textarea{width:100%;min-height:48px;background:#0F0F0F;color:#DCDCDC;border:1px solid #3D3D3D;border-radius:4px}
+#chain-queue .cq-foot{margin-top:10px;padding-top:6px;border-top:1px solid #242424;color:#6F6F6F;font-size:11px}
+#chain-queue .cq-foot a{color:#A08F5A;text-decoration:none}
+#chain-queue .cq-foot a:hover{color:#C9A84C;text-decoration:underline}
 `;
 
   const ERRORS = {
@@ -374,7 +780,18 @@
       );
       this.root.replaceChildren(head);
       if (collapsed) return;
-      this.root.append(h("div", { class: "cq-body" }, this.body()));
+      this.root.append(h("div", { class: "cq-body" }, this.body(), this.footer()));
+    },
+
+    footer() {
+      return h(
+        "div",
+        { class: "cq-foot" },
+        "Built by ",
+        h("a", { href: "https://www.torn.com/profiles.php?XID=4514625", target: "_blank", rel: "noopener" }, "Hashul [4514625]"),
+        " @ ",
+        h("a", { href: "https://www.thegreatstag.com/", target: "_blank", rel: "noopener" }, "The Great Stag")
+      );
     },
 
     body() {
@@ -430,6 +847,7 @@
           st && st.chain && st.chain.count != null ? "Chain " + st.chain.count + ". " : "Waiting for chain data. ",
           (st ? st.queued : 0) + " in queue. Link: " + (link.mode === "stream" ? "live stream" : "long-poll") + ". v" + VERSION
         ),
+        h("div", { class: "cq-muted", id: "cq-reading" }, readingLine()),
       ];
       if (st && st.settings) {
         const toggle = () => {
@@ -503,14 +921,32 @@
 
   // ---------- start: only on the war page, re-attach when Torn rebuilds it ----------
   function onWarPage() {
-    return /#\/war\//.test(location.hash) || !!document.querySelector(".faction-war");
+    return /#\/war\//.test(location.hash) || !!document.querySelector((config.selectors && config.selectors.panelAnchor) || ".faction-war");
   }
 
+  // The link and the readers run on every war page view (also the chain view, which has no
+  // player list). The panel shows where its anchor exists.
   function tick() {
-    const mounted = onWarPage() && ui.mount();
-    const wanted = mounted && store.get("consent", null) === "accepted";
+    const war = onWarPage();
+    if (war) ui.mount();
+    const wanted = war && store.get("consent", null) === "accepted";
     if (wanted && !link.active) link.start();
     if (!wanted && link.active) link.stop();
+    if (wanted) reporter.schedule();
+  }
+
+  // What the readers see right now, so a broken selector shows up in game.
+  function readingLine() {
+    const r = reporter.seen;
+    if (!r) return "Reading the page...";
+    const bits = [];
+    bits.push(r.chain != null ? "chain " + r.chain : "no chain box");
+    if (r.calls != null) bits.push(r.calls + " calls");
+    if (r.enemies != null) bits.push(r.enemies + " enemies");
+    if (r.attacks) bits.push(r.attacks + " recent attacks");
+    bits.push(r.feed + " kill feed lines");
+    if (r.termed != null) bits.push(r.termed ? "termed war" : "not termed");
+    return "Reading: " + bits.join(", ") + ".";
   }
 
   if (typeof GM_registerMenuCommand === "function") {
@@ -523,7 +959,15 @@
   }
 
   // Nothing is sent anywhere until the member clicks Accept.
-  new MutationObserver(tick).observe(document.body, { childList: true, subtree: true });
+  // Watches added/removed nodes, text changes (timer, count) and the attributes CAT changes in place
+  // (call state on the Call buttons, status classes on enemy rows).
+  new MutationObserver(tick).observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["data-call-state", "class", "data-cat-status"],
+  });
   window.addEventListener("hashchange", tick);
   tick();
   console.log(TAG, "v" + VERSION, "loaded,", isPDA ? "Torn PDA (long-poll)" : "desktop (stream)");

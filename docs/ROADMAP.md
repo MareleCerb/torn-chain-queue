@@ -45,11 +45,14 @@ Conclusions:
 - [x] Browser test (Playwright, fake Torn page + fake CAT key + local worker): 17 checks, desktop and PDA modes.
 - [ ] In game: install the script, Accept, check "Connected as <you> (Leader)". Then a second member checks their role.
 
-## Step 3: readers
+## Step 3: readers (DONE 2026-12-05)
 
-- [ ] MutationObserver readers for calls, chain box, enemy statuses, kill feed, Recent attacks, termed flag.
-- [ ] Send only changes. Selectors come from worker config.
-- [ ] Test against the saved pages first (ask the user for them if needed).
+- [x] Selectors checked against the two saved pages (player list view and chain view). Fixes: enemy status read from the `.status` class (the text is a countdown or a country), termed flag in `#cat-war-status-bar`, our members from `li.your`, hitter faction from the profile link, kill feed time from `.cat-kf-ago[data-ts]`.
+- [x] Readers in `userscript/chain-queue.user.js` v0.3.0, between `READERS:BEGIN` and `READERS:END`: chain box, calls, enemy statuses, kill feed, Recent attacks, termed flag, our members. Rules in SPEC.md "Readers".
+- [x] Send only changes. Selectors and timings from worker config (`2026-12-05.3`).
+- [x] The link and readers run on the chain view too (no panel there: it has no `.faction-war`).
+- [x] Panel recolored with The Great Stag palette, footer tagline with links.
+- [x] Tests: 15 reader unit tests on trimmed copies of the saved pages (`test-e2e/fixtures/`, 84 unit tests in total). Browser test sections 8 and 9: readers on both saved pages, countdown sends nothing, only changes are sent, enemy hits and old rows are skipped.
 
 ## Step 4: panel
 
@@ -66,6 +69,10 @@ Conclusions:
 - [ ] Whole faction, one Chain watcher on standby. Collect feedback.
 
 ## To confirm in game
+
+- Step 3: open the war page, check the status line ("Reading: chain ..., N calls, N enemies, termed war").
+- The bonus row text once a bonus is claimed (the reader expects the claimer's name after the colon; saved pages only had "unclaimed").
+- Kill feed lines for normal hits (saved pages only had a STOLEN line).
 
 - `--` rows in Recent attacks are failed attacks.
 - A hit resets the chain timer to about 5:00.
