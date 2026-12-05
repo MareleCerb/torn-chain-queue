@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.2.0
+// @version      0.2.1
 // @description  Companion to CAT Script v3: a shared chain hit queue above the faction war list. Makes zero requests to torn.com.
-// @author       MareleCerb
+// @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
@@ -24,7 +24,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.2.0";
+  const VERSION = "0.2.1";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -402,7 +402,7 @@
         ["Key access level", "Public"],
       ];
       return [
-        h("div", {}, "Chain Queue will reuse your CAT API key once a day to check your faction and position. Never stored."),
+        h("div", {}, "Chain Queue will reuse your CAT API key to check your faction and position. Never stored."),
         h("table", {}, rows.map(([a, b]) => h("tr", {}, h("td", {}, a), h("td", {}, b)))),
         h("button", { class: "cq-main", onclick: () => accept() }, "Accept"),
         h("button", { onclick: () => decline() }, "Not now"),

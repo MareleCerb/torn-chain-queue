@@ -89,7 +89,7 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 
 ## Security and auth
 
-- First launch: consent screen with ToS table. "Chain Queue will reuse your CAT API key once a day to check your faction and position. Never stored."
+- First launch: consent screen with ToS table. "Chain Queue will reuse your CAT API key to check your faction and position. Never stored."
 - Script reads the key CAT saved in localStorage, sends it once to the worker. Worker calls the Torn API (Public level), gets faction + position, returns a 24 h session token, drops the key.
 - Without consent, the script does nothing. A member only sees and edits their own faction's queue.
 

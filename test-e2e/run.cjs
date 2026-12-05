@@ -82,7 +82,7 @@ async function api(path, token, body) {
   out("--- 1. consent screen, nothing sent before Accept");
   const p = await newPage(browser, { catKey: "AAAAAAAAAAAAAAAA" });
   let t = await waitText(p, /Accept/);
-  check(/reuse your CAT API key once a day/.test(t) && /Key access level/.test(t), "consent text + ToS table shown above the war list");
+  check(/reuse your CAT API key to check your faction/.test(t) && /Key access level/.test(t), "consent text + ToS table shown above the war list");
   check(await p.evaluate(() => document.querySelector("#chain-queue").nextElementSibling.className === "faction-war"), "panel sits right above .faction-war");
   await p.waitForTimeout(1500);
   check((await p.evaluate(() => window.__gmCount)) === 0, "zero requests before Accept");
