@@ -14,21 +14,23 @@ Full build plan doc (Claude Doc): https://claude.ai/artifact/T1nDu9ZKp7ymzzu7uHU
 
 | Action | Result |
 | --- | --- |
-| Member clicks Call in CAT | Added at the end with that target |
+| Member clicks Call in CAT | Added at the end with that target. Target in hospital: hospital check (below) |
 | Anyone clicks the + slot | Added at the end with Outside selected. Members already queued can hold several spots |
-| Member un-calls in CAT | Card stays with an empty target for 5 seconds. New call within 5 s keeps the spot, otherwise removed |
+| Member un-calls in CAT | Card stays with an empty target for 10 seconds. New call within 10 s keeps the spot, otherwise removed |
 | Member clicks Outside on their own card | That card's target switches to Outside |
 | Member claims a bonus with CAT's [claim] link | The matching bonus slot is assigned to them |
 
 CAT allows only one active call per member, so Call gives at most one spot. Extra spots come from +.
+
+Hospital check (claims only): a member who calls a target in hospital joins at the end like everyone. Each turn is about 4 min (turn of card i = time until the timer reaches 1:00, plus 4 min per card before it). If the target is still in hospital when that turn comes, the next ready player who joins goes ahead of the card, again and again, until its turn comes after the target is out. Not enough players behind it: the card stays last. The card shows "hospitalized, out in 12:30". A card moved by hand (arrows, drag) stays where it was put. Waiting cards keep their own order.
 
 ## Order and control
 
 - First come, first served. No cap, nobody is ever blocked.
 - Leader and Co-leader: full control, and the only ones who open Settings.
 - Full control by name: Leader/Co-leader (and anyone with Full control) can give any player the same powers as a Leader, Settings included. Hashul has it by default in Ethereal Blade, as if a leader had added him, so a leader can remove him.
-- Chain watchers: same queue powers (reorder, add, remove, change any card's target via dropdown of enemy members + Outside).
-- Settings: Leader/Co-leader grant Chain watcher by position group (current positions: Leadership, Blade master, Chain command) or by individual player, and Full control by individual player.
+- Chain watchers: same queue powers (reorder, add, remove, change any card's target via dropdown of enemy members + Outside), no Settings.
+- Settings: Full control and Chain watchers, both by player name (comma separated). Position groups are no longer used. Sound test buttons (Test beep, Test alarm) that play on that device, even when muted.
 
 ## Timing per slot
 
@@ -51,7 +53,9 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Owner loses the fight (Recent attacks row with `--` and negative respect, to confirm) | Card shows "Lost vs target" |
 | Owner misses a turn (someone else hits after the timer passed 1:00) | No skip. Stays first, keeps flickering |
 | Owner misses 2 turns | Card fades, AFK tag. Chain watchers see a remove hint |
-| Called target goes to hospital or travels | Target auto-switches to Outside, auto-switched style |
+| Called target goes to hospital or travels later | Card keeps its place and its target, with a warning tag ("hospitalized, out in 12:30", "target abroad", "target traveling", "target in jail") |
+| Member calls a target in hospital | Hospital check (see Joining and leaving) |
+| Member calls a target abroad, traveling or in jail | Card keeps the target, with a warning tag. A Chain watcher can change it |
 | Next slot has nobody ready | "Outside hit needed" card that anyone can take |
 
 ## Panel display
@@ -60,6 +64,7 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 - Fewer than 10 queued: show `min(max(queued + 2, 5), 10)` cards, the rest as empty slots.
 - 10 or more queued: show every card + a "Queue full" card. Past 10, no per-slot time estimates, just watch the timer.
 - The + button stays visible when the queue is full. Nobody is ever blocked.
+- Settings button (Leader, Co-leader, Full control) at the top, right under the header.
 - Top line: chain count, timer (counts down locally between updates), next bonus and its claimer.
 - Each card: chain number, owner (yours in gold, "(you)"), target (profile link) or Outside, badges, time estimate.
 - Members: on their own cards, "Outside" (when on an enemy) and remove. Nothing on other cards.
@@ -76,8 +81,15 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Steal vs missed turn | Someone else hits before 1:00: steal (no penalty). After 1:00: missed turn for the owner |
 | + when full | Stays visible |
 | Unknown hitter | If no report names the hitter within 6 s, it counts as the owner's hit |
-| Auto-switch | Any enemy status other than `Okay` (hospital, travel, abroad, jail) switches the card to Outside |
+| Auto-switch | Replaced 2026-12-05 evening: see "Target busy" below |
 | Delete after the war | Queue and hits wiped after 12 h with no reports, or when a leader/watcher clears it |
+| Un-call (replaces 5 s) | 10 s to call a new target, then the card is dropped |
+| Hospital claim | Card goes last. Still in hospital at that turn: later ready players go ahead of it until the turn fits. Queue too short: stays last, tag with time left |
+| Target busy (replaces auto-switch) | No switch to Outside anymore, no SWITCHED tag. Card keeps its target and place with a warning tag (hospital with time left, abroad, traveling, jail) |
+| Chain watchers | By name only. Position checkboxes removed |
+| Connection details | Hidden from players ("Connected as", "in queue", "Reading") |
+| Footer | "Chain Queue Script vX.X built by Hashul [4514625] @ The Great Stag" |
+| Sound test | Test beep and Test alarm buttons in Settings |
 | Delete own card | Any member can delete their own cards. Leader/Co-leader/Chain watchers can delete any card |
 | Bonus slot target | Follows the claimer's current CAT call target (Outside when no call), until someone sets it by hand |
 | Torn PDA wait | Long-poll waits 50 s per request (`pollWaitSeconds` in config if it ever needs lowering) |
@@ -97,7 +109,7 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Normal | Graphite Deep card, Ash border |
 | Your turn | Next card flickers (gold glow, `yourTurn` colors), for everyone. Keeps flickering after a missed turn |
 | Bonus hit | Gold border, Bronze Ash background |
-| Auto-switched to Outside | Dust Gold dashed border + switch badge |
+| Target busy (hospital, abroad, traveling, jail) | Dust Gold dashed border + warning tag (`targetBusy`) |
 | Taken by someone else | Grey, "taken by X" |
 | Lost fight | Red outline, "Lost vs target" |
 | AFK | Faded, AFK badge |
@@ -163,13 +175,14 @@ Hit detection layers (merged by the worker, deduplicated by chain number):
 - `hit` from the kill feed: only lines with a CAT time in the last 60 s, and only when the hitter is one of our members (names from `li.your`, CAT callers and the member's own name, remembered between views).
 - `hit` from Recent attacks: only rows whose hitter's faction is ours. Numbered rows down to 2 below the chain count. `--` rows with negative respect from the last 90 s are sent as `result: "lost"`.
 - Every message is sent once per member. Full picture resent after each reconnect and every 10 min.
-- Status line under the panel title shows what the readers see ("Reading: chain 398, 5 calls, 20 enemies, ...") so a broken selector shows up in game.
+- The connection and reader details ("Connected as ...", "Reading: chain 398, 5 calls, 20 enemies, ...") are kept in a hidden block in the panel (`#cq-debug`) for the tests. Players do not see them.
+- Hospital rows also send `outIn` (seconds left, from the countdown text). Sent again only when the status changes or the countdown jumps 30 s or more (revive, new hit).
 - Termed flag: read and shown in the status line only (the panel shows in every war).
 
 ## Look
 
 - Colors: The Great Stag palette (Obsidian, Carbon, Graphite, Ash neutrals; Bone and Mist text; Gold accent used sparingly). Full list in `CONFIG.palette`.
-- Footer on the panel: "Built by Hashul [4514625] @ The Great Stag". Name and ID link to https://www.torn.com/profiles.php?XID=4514625, "The Great Stag" links to https://www.thegreatstag.com/.
+- Footer on the panel: "Chain Queue Script vX.X built by Hashul [4514625] @ The Great Stag". Name and ID link to https://www.torn.com/profiles.php?XID=4514625, "The Great Stag" links to https://www.thegreatstag.com/.
 
 ## Endpoints (worker)
 
@@ -193,13 +206,13 @@ Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarge
 | --- | --- |
 | `calls` | `calls: [{ callId, caller, targetId, targetName }]` (every call on the page) |
 | `chain` | `count, timer` (seconds), `nextBonus, claimer` |
-| `targets` | `targets: [{ id, status, name }]` (name optional, used for the leaders' target dropdown) |
+| `targets` | `targets: [{ id, status, name, outIn }]` (name optional, used for the leaders' target dropdown; `outIn` = seconds left in hospital) |
 | `hit` | `n` (chain number or null), `hitter, target, result` (`"hit"` or `"lost"`) |
 | `join` | none (Outside by default) |
 | `setTarget` | `slotId, target` (`"outside"` or `{ id, name }`) |
 | `leave` | `slotId` (own card, or any card for admins) |
 | `admin` | `action`: `reorder` (slotId, toIndex), `add` (owner, target), `remove` (slotId), `setTarget`, `clear` |
-| `settings` | `grants: { positions: [...], names: [...], leaders: [...] }` (`leaders` = Full control by name). Leader/Co-leader/Full control only. Kept between wars |
+| `settings` | `grants: { positions: [], names: [...], leaders: [...] }` (`names` = Chain watchers, `leaders` = Full control, both by name; `positions` ignored). Leader/Co-leader/Full control only. Kept between wars |
 
 Leaders also receive `settings: { grants, positions, names }` in every state (positions and names of members logged in to Chain Queue), for the Settings screen.
 Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (available first) for the target dropdown.
@@ -224,4 +237,4 @@ Example state:
 }
 ```
 
-Cards carry `pinned: true` when they are a claimed bonus slot (fixed chain number, cannot be moved). Card flags: `bonus`, `autoSwitched`, `taken` (+ `takenBy`), `lost` (+ `lostVs`), `afk`, `grace` (+ `graceMs`), `empty`, `outsideNeeded`. Cards carry `eta` (seconds) when fewer than 10 are queued. Roles: `leader` (Leader, Co-leader, Full control), `watcher`, `member`. The panel shows `leader` as "Full control".
+Cards carry `pinned: true` when they are a claimed bonus slot (fixed chain number, cannot be moved). Card flags: `bonus`, `targetBusy` (+ `targetStatus`, `targetOutIn` seconds), `taken` (+ `takenBy`), `lost` (+ `lostVs`), `afk`, `grace` (+ `graceMs`), `empty`, `outsideNeeded`. Cards carry `eta` (seconds) when fewer than 10 are queued, and `hospWait: true` while the hospital check holds them back. Roles: `leader` (Leader, Co-leader, Full control), `watcher`, `member`. The panel shows `leader` as "Full control".

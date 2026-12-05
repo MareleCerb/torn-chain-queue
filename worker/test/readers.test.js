@@ -70,6 +70,13 @@ describe("player list view (#/war/rank)", () => {
     expect(by[4030332]).toBe("Abroad"); // shows "South Africa"
     expect(by[4546351]).toBe("Traveling");
   });
+  it("reads the hospital countdown (seconds left)", () => {
+    const t = Object.fromEntries(Readers.targets(rank, sel).map((x) => [x.id, x]));
+    expect(t[4091205].outIn).toBe(18 * 60 + 45); // 00:18:45
+    expect(t[4436707].status).toBe("Hospital"); // shows the word, no countdown
+    expect(t[4436707].outIn).toBeUndefined();
+    expect(t[3678388].outIn).toBeUndefined(); // Okay
+  });
   it("reads our own members", () => {
     const m = Readers.members(rank, sel);
     expect(m).toHaveLength(26);

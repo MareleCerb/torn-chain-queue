@@ -3,7 +3,7 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-06.2",
+  version: "2026-12-06.3",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
@@ -63,7 +63,9 @@ export const CONFIG = {
     alarmAt: 30, // no hit yet: whole panel flashes red + one alarm sound for everyone
     beepRepeatSeconds: 10, // from 1:10 until the hit (or 0:30), the slot owner hears a beep this often
     chainResetSeconds: 300, // a hit resets the timer to about 5:00 (to confirm in game)
-    graceMs: 5000, // un-call grace: card keeps its spot this long with an empty target
+    graceMs: 10000, // un-call grace: card keeps its spot this long with an empty target, then leaves
+    claimCheckMs: 30000, // a new call waits this long for its target's status before the hospital check gives up
+    hospResendSeconds: 30, // scripts resend a hospital countdown that moved this much (revive, re-hosp)
     hitWaitMs: 6000, // after the chain count goes up, wait this long to learn who hit
     hitMatchMs: 15000, // a kill feed hit (no chain number) matches a chain hit this close in time
     afkAfterMisses: 2, // missed turns before the AFK tag
@@ -83,7 +85,7 @@ export const CONFIG = {
 
   slots: { min: 5, max: 10, buffer: 2 },
 
-  // Enemy statuses that still allow a hit. Anything else switches the card to Outside.
+  // Enemy statuses that allow a hit. Anything else puts a warning tag on the card (the target stays).
   availableStatuses: ["Okay"],
 
   // If nobody can say who made a hit, count it as the slot owner's hit.
@@ -139,7 +141,7 @@ export const CONFIG = {
     normal: { background: "#171717", border: "1px solid #2A2A2A", color: "#B5B5B5" },
     yourTurn: { animation: "flicker", border: "1px solid #C9A84C", background: "#232323" },
     bonus: { border: "2px solid #C9A84C", background: "#3A3326" },
-    autoSwitched: { border: "2px dashed #A08F5A", badge: "switched" },
+    targetBusy: { border: "2px dashed #A08F5A" }, // target in hospital, abroad, traveling or jail
     taken: { background: "#171717", color: "#6F6F6F" },
     // Red is outside the palette: kept on purpose for the two danger states (owner decision).
     lost: { outline: "2px solid #e03131" },

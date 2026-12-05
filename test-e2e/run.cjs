@@ -85,7 +85,14 @@ async function newPage(browser, { catKey, pda, html, hash, audio } = {}) {
   return page;
 }
 
-const text = (page) => page.locator("#chain-queue").innerText();
+// What players see, plus the hidden details block (connection, role, readers) used by these checks.
+const text = (page) => page.evaluate(() => {
+  const r = document.querySelector("#chain-queue");
+  if (!r) return "";
+  const d = r.querySelector("#cq-debug");
+  return r.innerText + "\n" + (d ? d.textContent : "");
+});
+const seen = (page) => page.locator("#chain-queue").innerText();
 async function waitText(page, re, ms = 15000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { const t = await text(page).catch(() => ""); if (re.test(t)) return t; await page.waitForTimeout(250); }
@@ -113,6 +120,10 @@ async function api(path, token, body) {
   await p.click("text=Accept");
   t = await waitText(p, /Connected as/);
   check(/Connected as Boss \(Full control\)/.test(t) && /live stream/.test(t), "logged in as Boss (Leader: Full control) over live stream");
+  const vis = await seen(p);
+  check(!/Connected as|in queue\. Link|Reading:/.test(vis), "connection details are hidden from players");
+  check(await p.evaluate(() => document.querySelector("#chain-queue .cq-body").firstElementChild.classList.contains("cq-settings-btn")), "Settings button sits at the top, right under the header");
+  check(/Chain Queue Script v0\.6\.0 built by Hashul \[4514625\] @ The Great Stag/.test(vis), "footer shows the script version");
   check(await p.evaluate(() => !JSON.stringify(window.GM_getValue("cq_session", {})).includes("AAAA")), "API key not stored by Chain Queue");
 
   out("--- 3. live update from another member");
@@ -125,26 +136,26 @@ async function api(path, token, body) {
   out("--- 4. Settings (leader)");
   await p.click("text=Settings");
   t = await waitText(p, /Chain watchers/);
-  check(!/\bLeader\b\n/.test(t.split("Chain watchers")[1]) && /Member/.test(t), "Settings lists member positions, not Leader");
+  check((await p.locator("#chain-queue .cq-settings input[type=checkbox]").count()) === 0, "Settings has no position checkboxes (Chain watchers by name)");
+  check(/Gives specific users control over the chain queue, allowing them to add\/remove and reorder\. Add them by name, separated by a comma/.test(t), "new Full control text");
   check(await p.evaluate(() => document.querySelector("#chain-queue textarea.cq-leaders").value === "Hashul"), "Full control list starts with Hashul (default)");
   const hashulEB = await api("/login", null, { key: "EEEEEEEEEEEEEEEE" });
   check(hashulEB.role === "leader", "Hashul (position Member) has Full control by default");
-  await p.check("input[value='Member']");
-  await p.fill("#chain-queue textarea.cq-names", "Hashul, Sk8trix");
+  await p.fill("#chain-queue textarea.cq-names", "KiwiGuy26, Hashul, Sk8trix");
   await p.click("#chain-queue button.cq-main");
   t = await waitText(p, /Saved\./);
   check(/Saved\./.test(t), "grants saved");
   await p.screenshot({ path: "/tmp/cq-2-settings.png", clip: { x: 0, y: 0, width: 800, height: 330 } });
   const kv = await api("/poll", kiwi.token);
-  check(kv.you && kv.you.role === "watcher", "KiwiGuy (position Member) is now a Chain watcher");
+  check(kv.you && kv.you.role === "watcher", "KiwiGuy (by name) is now a Chain watcher");
   check(!kv.settings, "non-leaders do not get the Settings data");
   const forbidden = await api("/send", kiwi.token, { type: "settings", grants: { positions: [], names: [] } });
   check(forbidden.error === "forbidden", "a Chain watcher cannot change Settings");
   check((await api("/poll", hashulEB.token)).you.role === "leader", "Hashul still has Full control after the leader saved");
   check(!!(await api("/poll", hashulEB.token)).settings, "Hashul gets the Settings data");
   const boss = await api("/login", null, { key: "AAAAAAAAAAAAAAAA" });
-  await api("/send", boss.token, { type: "settings", grants: { positions: ["Member"], names: ["Sk8trix"], leaders: [] } });
-  // Hashul's position (Member) is a Chain watcher group here, so he drops to watcher, not leader.
+  await api("/send", boss.token, { type: "settings", grants: { positions: [], names: ["KiwiGuy26", "Sk8trix", "Hashul"], leaders: [] } });
+  // Hashul is a Chain watcher by name here, so he drops to watcher, not leader.
   check((await api("/poll", hashulEB.token)).you.role === "watcher", "the leader can remove Hashul from Full control");
 
   out("--- 5. Torn PDA: long-poll");
@@ -179,7 +190,7 @@ async function api(path, token, body) {
   await rank.click("text=Accept");
   t = await waitText(rank, /Reading: chain 398/);
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, termed war\./.test(t), "status line shows what the readers see");
-  check(/Built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown");
+  check(/Chain Queue Script v0\.6\.0 built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -192,6 +203,8 @@ async function api(path, token, body) {
   const chainMsg = rank.sent.find((m) => m.type === "chain");
   check(chainMsg.count === 398 && chainMsg.timer === 275 && chainMsg.nextBonus === 500 && chainMsg.claimer === null, "chain message: count, timer, bonus");
   check(rank.sent.find((m) => m.type === "targets").targets.length === 20, "all 20 enemy statuses sent the first time");
+  const kostik = rank.sent.find((m) => m.type === "targets").targets.find((x) => x.id === 4091205);
+  check(kostik && kostik.status === "Hospital" && kostik.outIn === 1125, "hospital time left sent with the status (" + JSON.stringify(kostik) + ")");
   const hashul = await api("/login", null, { key: "DDDDDDDDDDDDDDDD" });
   let st = await api("/poll", hashul.token);
   check(st.chain.count === 398 && st.queued === 5, "worker: chain 398 and the 5 CAT calls queued");
@@ -429,6 +442,33 @@ async function api(path, token, body) {
   await al.click("#chain-queue .cq-head");
   await api("/send", buddy.token, { type: "chain", count: 102, timer: 300 });
   check(await waitFor(async () => !(await risk()) && !(await turnOn(0))), "next hit: all calm again");
+
+  out("--- 13. v0.6.0: sound test, target tags");
+  await al.click("text=Settings");
+  await waitText(al, /Sound test/);
+  const tones0 = await al.evaluate(() => window.__tones.length);
+  await al.click("#chain-queue .cq-test-beep");
+  await al.waitForTimeout(400);
+  const bt = await al.evaluate((n) => window.__tones.slice(n), tones0);
+  check(bt.includes(1320), "Test beep plays the 1:10 beep, even when muted (" + bt + ")");
+  await al.click("#chain-queue .cq-test-alarm");
+  await al.waitForTimeout(400);
+  check((await al.evaluate((n) => window.__tones.slice(n).filter((f) => f === 330).length, tones0)) === 2, "Test alarm plays the 0:30 alarm");
+  await al.click("text=Close Settings");
+
+  // Buddy's target goes to hospital: the card keeps its target and shows a tag with the time left.
+  await api("/send", buddy.token, { type: "targets", targets: [{ id: 4436707, status: "Okay", name: "OynxVale" }] });
+  await api("/send", alertyApi.token, { type: "admin", action: "add", owner: "Buddy", target: { id: 4436707, name: "OynxVale" } });
+  await api("/send", buddy.token, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn: 754 }] });
+  t = await waitText(al, /hospitalized/);
+  const bc = al.locator("#chain-queue .cq-card", { hasText: "Buddy" }).first();
+  const bct = (await bc.innerText()).replace(/\s+/g, " ");
+  check(/Buddy on OynxVale/.test(bct) && /hospitalized, out in 12:3\d/.test(bct), "target in hospital: same target, tag with time left (" + bct + ")");
+  check(!/switched/i.test(t), "no SWITCHED tag anymore");
+  await api("/send", buddy.token, { type: "targets", targets: [{ id: 4436707, status: "Abroad" }] });
+  t = await waitText(al, /target abroad/);
+  check(/Buddy on OynxVale/.test(t) && /target abroad/.test(t), "target abroad: same target, warning tag");
+  await al.locator("#chain-queue").screenshot({ path: "/tmp/cq-8-tags.png" });
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");

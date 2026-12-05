@@ -45,7 +45,7 @@ export function isAdmin(role) {
 
 // Role of a player inside their faction.
 // leader: Leader and Co-leader, plus players given Full control by name (full control + Settings).
-// watcher: Chain watcher, granted by position group or by name.
+// watcher: Chain watcher, granted by name (position groups are no longer used).
 // member: everyone else.
 export function roleFor(player, grants, config) {
   const pos = player && player.position;
@@ -53,7 +53,7 @@ export function roleFor(player, grants, config) {
   if (config.roles.fullControl.includes(pos)) return "leader";
   const g = grants || { positions: [], names: [], leaders: [] };
   if ((g.leaders || []).includes(name)) return "leader";
-  if (g.positions.includes(pos) || g.names.includes(name)) return "watcher";
+  if ((g.names || []).includes(name)) return "watcher";
   return "member";
 }
 
@@ -99,6 +99,7 @@ export function initialState() {
     slots: [],
     calls: {},
     targets: {},
+    hospUntil: {},
     enemyNames: {},
     pending: [],
     hits: [],
@@ -118,7 +119,8 @@ function newSlot(state, fields) {
     bonusN: null,
     pendingN: null,
     graceUntil: null,
-    autoSwitched: false,
+    claimAt: null,
+    hospWait: false,
     takenBy: null,
     lostVs: null,
     missed: 0,
@@ -139,8 +141,9 @@ function removeSlot(state, id) {
 // ---------- message handlers ----------
 
 // CAT calls seen on the page. The list is complete (every call in the faction).
-// New call: join at the end with that target. Same caller inside the 5 s grace: keep the spot.
-// Call gone: the card keeps its spot with an empty target for 5 s, then leaves.
+// New call: join at the end with that target. Same caller inside the 10 s grace: keep the spot.
+// Call gone: the card keeps its spot with an empty target for 10 s, then leaves.
+// Every new call is a claim: if its target is in hospital, the hospital check runs (see settle).
 function applyCalls(state, ev, now, config) {
   if (!Array.isArray(ev.calls)) return "bad_calls";
   const seen = new Map();
@@ -157,7 +160,7 @@ function applyCalls(state, ev, now, config) {
     for (const s of state.slots) {
       if (s.callId !== callId) continue;
       s.callId = null;
-      // Only a card still on the called target loses it. A card switched to Outside stays as is.
+      // Only a card still on the called target loses it. A card the member set to Outside stays as is.
       const onCalledTarget = s.target && s.target !== "outside" && s.target.id === old.targetId;
       if (onCalledTarget && s.bonusN == null && s.pendingN == null) {
         s.target = null;
@@ -178,10 +181,11 @@ function applyCalls(state, ev, now, config) {
       slot.callId = callId;
       slot.target = target;
       slot.graceUntil = null;
-      slot.autoSwitched = false;
       slot.lostVs = null;
+      slot.claimAt = now;
+      slot.hospWait = false;
     } else {
-      state.slots.push(newSlot(state, { owner: c.caller, target, source: "call", callId }));
+      state.slots.push(newSlot(state, { owner: c.caller, target, source: "call", callId, claimAt: now }));
     }
   }
 
@@ -259,12 +263,22 @@ function attachPending(state, n, due, now) {
 }
 
 // Enemy statuses seen on the page.
-function applyTargets(state, ev) {
+// Hospital rows also carry `outIn`: seconds left in hospital (the countdown on the page).
+function applyTargets(state, ev, now) {
   if (!Array.isArray(ev.targets)) return "bad_targets";
+  if (!state.hospUntil) state.hospUntil = {};
   for (const t of ev.targets.slice(0, 200)) {
     const id = cleanId(t.id);
     const status = typeof t.status === "string" ? t.status.slice(0, 24) : null;
-    if (id && status) state.targets[id] = status;
+    if (id && status) {
+      state.targets[id] = status;
+      const outIn = Number(t.outIn);
+      if (status === "Hospital" && Number.isFinite(outIn) && outIn >= 0 && outIn < 7 * 86400) {
+        state.hospUntil[id] = now + Math.round(outIn) * 1000;
+      } else {
+        delete state.hospUntil[id];
+      }
+    }
     const name = cleanName(t.name);
     if (id && name) {
       if (!state.enemyNames) state.enemyNames = {};
@@ -343,7 +357,8 @@ function applySetTarget(state, ev, player) {
   slot.target = target;
   slot.manual = true;
   slot.graceUntil = null;
-  slot.autoSwitched = false;
+  slot.claimAt = null;
+  slot.hospWait = false;
   slot.lostVs = null;
   return null;
 }
@@ -356,6 +371,7 @@ function applyAdmin(state, ev, player) {
       const slot = upcomingRegular(state).find((s) => s.id === ev.slotId);
       const to = cleanInt(ev.toIndex, 0, 10000);
       if (!slot || to == null) return "bad_reorder";
+      slot.hospWait = false; // moved by hand: the hospital rule leaves it there
       removeSlot(state, slot.id);
       const regular = upcomingRegular(state);
       const before = regular[to];
@@ -393,6 +409,65 @@ function applyAdmin(state, ev, player) {
   }
 }
 
+// ---------- hospital claims ----------
+
+// Seconds left in hospital for an enemy, or null if unknown.
+function hospLeft(state, id, now) {
+  const until = state.hospUntil && state.hospUntil[id];
+  return until == null ? null : Math.max(0, (until - now) / 1000);
+}
+
+// Seconds until each upcoming card's turn (when the timer reaches 1:00), by position.
+function turnIn(state, i, now, config) {
+  const tm = config.timings;
+  const t = timerNow(state.chain, now);
+  return Math.max(0, (t == null ? 0 : t) - tm.attackAt) + i * (tm.chainResetSeconds - tm.attackAt);
+}
+
+// A member who calls a target in hospital joins at the end, like everyone.
+// If the target is still in hospital when that turn comes, the card moves back behind the next
+// ready card, again and again, until its turn comes after the target is out.
+// Not enough cards behind it: it stays last (the card shows when the target is out).
+// A target that goes to hospital later does not move the card (it only gets a tag).
+function placeHospitalClaims(state, now, config) {
+  const tm = config.timings;
+  for (const s of state.slots) {
+    const enemy = s.target && s.target !== "outside" ? s.target.id : null;
+    const status = enemy ? state.targets[enemy] : null;
+    if (s.claimAt != null) {
+      if (status === "Hospital" && hospLeft(state, enemy, now) > 0) {
+        s.hospWait = true;
+        s.claimAt = null;
+      } else if (status != null || !enemy || now - s.claimAt >= tm.claimCheckMs) {
+        s.claimAt = null;
+      }
+    }
+    if (s.hospWait && !(status === "Hospital" && hospLeft(state, enemy, now) > 0)) s.hospWait = false;
+  }
+  if (timerNow(state.chain, now) == null && !state.chain.count) return;
+
+  for (let guard = 0; guard < 500; guard++) {
+    const order = displayOrder(state);
+    let moved = false;
+    for (let i = 0; i < order.length; i++) {
+      const s = order[i].slot;
+      if (!s.hospWait || s.bonusN != null) continue;
+      if (turnIn(state, i, now, config) >= hospLeft(state, s.target.id, now)) continue;
+      // The next ready card (not waiting on a hospital itself) goes ahead of it.
+      // Waiting cards keep their own order.
+      const regular = upcomingRegular(state);
+      const from = regular.indexOf(s);
+      const next = regular.slice(from + 1).find((x) => !x.hospWait);
+      if (!next) continue;
+      removeSlot(state, next.id);
+      state.slots.splice(state.slots.indexOf(s), 0, next);
+      moved = true;
+      break;
+    }
+    if (!moved) return;
+  }
+}
+
 // ---------- settle: time based rules, run after every message and on alarms ----------
 
 // Un-call grace over: the empty card leaves.
@@ -424,19 +499,9 @@ function settle(state, now, config) {
     if (s.bonusN == null || s.manual || s.pendingN != null) continue;
     const c = Object.values(state.calls).find((x) => x.caller === s.owner);
     s.target = c ? { id: c.targetId, name: c.targetName } : "outside";
-    s.autoSwitched = false;
   }
 
-  // Called target in hospital, travelling, jail...: switch to Outside.
-  for (const s of state.slots) {
-    if (s.target && s.target !== "outside") {
-      const status = state.targets[s.target.id];
-      if (status && !config.availableStatuses.includes(status)) {
-        s.target = "outside";
-        s.autoSwitched = true;
-      }
-    }
-  }
+  placeHospitalClaims(state, now, config);
 
   // Delete after the war: nothing reported for a long time.
   if (state.lastActivity != null && now - state.lastActivity >= tm.idleWipeHours * 3600 * 1000) {
@@ -482,6 +547,8 @@ function fingerprint(state) {
     state.chain.nextBonus,
     state.chain.claimer,
     state.alert,
+    state.targets,
+    state.hospUntil,
   ]);
 }
 
@@ -508,7 +575,7 @@ export function reduce(prev, ev, ctx) {
       error = applyChain(state, ev, now, config);
       break;
     case "targets":
-      error = applyTargets(state, ev);
+      error = applyTargets(state, ev, now);
       break;
     case "hit":
       error = applyHit(state, ev, now, config);
@@ -604,7 +671,10 @@ export function view(state, me, now, config) {
       flags.push("empty");
       card = { n, id: null, owner: null, target: null, flags };
     } else {
-      if (slot.autoSwitched) flags.push("autoSwitched");
+      const enemy = slot.target && slot.target !== "outside" ? slot.target.id : null;
+      const status = enemy ? state.targets[enemy] : null;
+      const busy = status != null && !config.availableStatuses.includes(status);
+      if (busy) flags.push("targetBusy");
       if (slot.takenBy) flags.push("taken");
       if (slot.lostVs) flags.push("lost");
       if (slot.missed >= tm.afkAfterMisses) flags.push("afk");
@@ -620,6 +690,9 @@ export function view(state, me, now, config) {
         takenBy: slot.takenBy,
         lostVs: slot.lostVs,
         graceMs: slot.graceUntil != null ? Math.max(0, slot.graceUntil - now) : null,
+        targetStatus: busy ? status : null,
+        targetOutIn: busy && status === "Hospital" ? roundOrNull(hospLeft(state, enemy, now)) : null,
+        hospWait: !!slot.hospWait,
       };
     }
     // Nobody ready for the next hit: anyone can take it with an outside hit.
@@ -651,6 +724,10 @@ export function view(state, me, now, config) {
     // Leader and Chain watchers pick a card's target from this list (plus Outside).
     enemies: me && isAdmin(me.role) ? enemyList(state, config) : undefined,
   };
+}
+
+function roundOrNull(x) {
+  return x == null ? null : Math.round(x);
 }
 
 function enemyList(state, config) {

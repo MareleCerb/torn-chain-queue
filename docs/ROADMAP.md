@@ -76,6 +76,16 @@ Conclusions:
 - [x] Browser test section 12 (fake sound device counts beeps): 84 checks.
 - [ ] In game: hear the beep at 1:10 on desktop and on Torn PDA, see the flicker and the red flash.
 
+## v0.6.0: owner feedback after the first test (DONE 2026-12-06)
+
+- [x] Hospital claim: card goes last, then later ready players go ahead of it until its turn comes after the target is out (worker `placeHospitalClaims`, readers send the hospital time left).
+- [x] Auto-switch to Outside removed (it caused the many Outside cards with the SWITCHED tag). Cards keep their target with a warning tag: "hospitalized, out in 12:30", "target abroad", "target traveling", "target in jail".
+- [x] Un-call grace 10 s (was 5 s).
+- [x] Panel: connection details hidden, Settings button at the top, footer with the script version.
+- [x] Settings: new Full control text, Chain watchers by name only, Test beep and Test alarm buttons.
+- [x] Config `2026-12-06.3`. 100 unit tests, browser test 94 checks.
+- [ ] In game: call a target in hospital, check where the card lands and its tag. Try the sound test buttons.
+
 ## Step 6: live termed war
 
 - [ ] Whole faction, one Chain watcher on standby. Collect feedback.

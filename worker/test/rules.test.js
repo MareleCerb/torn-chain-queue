@@ -120,10 +120,10 @@ describe("un-call 5 second grace", () => {
     expect(s.slots[0]).toMatchObject({ owner: "KiwiGuy26", target: null });
     const v = view(s, null, T0 + 1000, CONFIG);
     expect(v.slots[0].flags).toContain("grace");
-    expect(v.slots[0].graceMs).toBe(5000);
+    expect(v.slots[0].graceMs).toBe(10000);
   });
 
-  it("keeps the spot when a new call comes within 5 seconds", () => {
+  it("keeps the spot when a new call comes within 10 seconds", () => {
     let s = twoQueued();
     s = apply(s, { type: "calls", calls: c2 }, T0 + 1000);
     s = apply(s, { type: "calls", calls: [...c2, call("c3", "KiwiGuy26", 555, "NewGuy")] }, T0 + 4000);
@@ -131,17 +131,19 @@ describe("un-call 5 second grace", () => {
     expect(s.slots).toHaveLength(2);
   });
 
-  it("removes the card after 5 seconds with no new call", () => {
+  it("removes the card after 10 seconds with no new call", () => {
     let s = twoQueued();
     s = apply(s, { type: "calls", calls: c2 }, T0 + 1000);
-    s = apply(s, { type: "tick" }, T0 + 6000);
+    s = apply(s, { type: "tick" }, T0 + 9000);
+    expect(owners(s)).toEqual(["KiwiGuy26", "Hashul"]);
+    s = apply(s, { type: "tick" }, T0 + 11000);
     expect(owners(s)).toEqual(["Hashul"]);
   });
 
   it("a late call after the grace joins at the end", () => {
     let s = twoQueued();
     s = apply(s, { type: "calls", calls: c2 }, T0 + 1000);
-    s = apply(s, { type: "calls", calls: [...c2, call("c3", "KiwiGuy26", 555, "NewGuy")] }, T0 + 7000);
+    s = apply(s, { type: "calls", calls: [...c2, call("c3", "KiwiGuy26", 555, "NewGuy")] }, T0 + 12000);
     expect(owners(s)).toEqual(["Hashul", "KiwiGuy26"]);
   });
 
@@ -149,14 +151,14 @@ describe("un-call 5 second grace", () => {
     let s = twoQueued();
     s = apply(s, { type: "setTarget", slotId: s.slots[0].id, target: "outside" }, T0, KIWI);
     s = apply(s, { type: "calls", calls: c2 }, T0 + 1000);
-    s = apply(s, { type: "tick" }, T0 + 9000);
+    s = apply(s, { type: "tick" }, T0 + 15000);
     expect(s.slots[0]).toMatchObject({ owner: "KiwiGuy26", target: "outside" });
   });
 
   it("the room wakes up at the end of the grace", () => {
     let s = twoQueued();
     s = apply(s, { type: "calls", calls: c2 }, T0 + 1000);
-    expect(nextDeadline(s, T0 + 1000, CONFIG)).toBe(T0 + 6000);
+    expect(nextDeadline(s, T0 + 1000, CONFIG)).toBe(T0 + 11000);
   });
 });
 
@@ -243,10 +245,10 @@ describe("bonus slot follows the claimer's CAT target", () => {
     expect(bonusSlot(s).target).toBe("outside");
   });
 
-  it("switches to Outside when that target goes to hospital", () => {
+  it("keeps its target when that target goes to hospital (tag only)", () => {
     let s = apply(claimed(), { type: "calls", calls: [call("c9", "Hashul", 4299724, "Sk8trix")] });
-    s = apply(s, { type: "targets", targets: [{ id: 4299724, status: "Hospital" }] });
-    expect(bonusSlot(s)).toMatchObject({ target: "outside", autoSwitched: true });
+    s = apply(s, { type: "targets", targets: [{ id: 4299724, status: "Hospital", outIn: 300 }] });
+    expect(bonusSlot(s).target).toEqual({ id: 4299724, name: "Sk8trix" });
   });
 
   it("keeps a target set by hand", () => {
@@ -495,33 +497,132 @@ describe("lost fight", () => {
   });
 });
 
-describe("auto-switch to Outside", () => {
-  it("switches a card when its target goes to hospital or travels", () => {
+describe("target not available: warning tag, no switch", () => {
+  it("a target that goes to hospital later keeps the card, its place and its target", () => {
     let s = liveRoom();
     s = apply(s, {
       type: "calls",
       calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c2", "Hashul", 4299724, "Sk8trix")],
     });
-    s = apply(s, {
-      type: "targets",
-      targets: [
-        { id: 4436707, status: "Hospital" },
-        { id: 4299724, status: "Okay" },
-      ],
-    });
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Okay" }, { id: 4299724, status: "Okay" }] });
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn: 900 }] });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["KiwiGuy26", "Hashul", "RoelerNL"]);
     const v = view(s, null, T0, CONFIG);
-    expect(v.slots[0]).toMatchObject({ target: "outside" });
-    expect(v.slots[0].flags).toContain("autoSwitched");
-    expect(v.slots[1].target).toEqual({ id: 4299724, name: "Sk8trix" });
-    s = apply(s, { type: "targets", targets: [{ id: 4299724, status: "UK" }] });
-    expect(s.slots[1]).toMatchObject({ target: "outside", autoSwitched: true });
+    expect(v.slots[0]).toMatchObject({ target: { id: 4436707, name: "OynxVale" }, targetStatus: "Hospital", targetOutIn: 900 });
+    expect(v.slots[0].flags).toContain("targetBusy");
+    expect(v.slots[0].flags).not.toContain("autoSwitched");
+    expect(v.slots[1].flags).not.toContain("targetBusy");
   });
 
-  it("a call on a target already in hospital is switched right away", () => {
+  it("a target abroad, traveling or in jail keeps the target with a tag", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Abroad" }, { id: 4299724, status: "Jail" }] });
+    s = apply(s, {
+      type: "calls",
+      calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c2", "Hashul", 4299724, "Sk8trix")],
+    });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["KiwiGuy26", "Hashul", "RoelerNL"]);
+    const v = view(s, null, T0, CONFIG);
+    expect(v.slots[0]).toMatchObject({ target: { id: 4436707, name: "OynxVale" }, targetStatus: "Abroad", targetOutIn: null });
+    expect(v.slots[1].targetStatus).toBe("Jail");
+  });
+
+  it("the tag goes away when the target is Okay again", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn: 60 }] });
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Okay" }] });
+    const v = view(s, null, T0, CONFIG);
+    expect(v.slots[0].flags).not.toContain("targetBusy");
+    expect(s.hospUntil[4436707]).toBeUndefined();
+  });
+
+  it("a status change is broadcast (changed)", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    const r = run(s, { type: "targets", targets: [{ id: 4436707, status: "Traveling" }] });
+    expect(r.changed).toBe(true);
+  });
+});
+
+// liveRoom: timer 3:00, so card i gets its turn in 120 + 240 * i seconds.
+describe("hospital claim: the card moves back until the target is out", () => {
+  function hospClaim(outIn) {
+    let s = liveRoom();
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn }] });
+    return apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+  }
+
+  it("target out before the turn: the card stays where it joined", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "join" }, T0, ROELER);
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn: 200 }] });
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    s = apply(s, { type: "join" }, T0, HASHUL);
+    expect(owners(s)).toEqual(["RoelerNL", "KiwiGuy26", "Hashul"]);
+  });
+
+  it("still in hospital at the turn: later players go first, until the turn fits", () => {
+    let s = hospClaim(900);
+    expect(owners(s)).toEqual(["KiwiGuy26"]); // nobody behind: stays last
+    expect(view(s, null, T0, CONFIG).slots[0]).toMatchObject({ hospWait: true, targetOutIn: 900 });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["RoelerNL", "KiwiGuy26"]);
+    s = apply(s, { type: "join" }, T0, HASHUL);
+    s = apply(s, { type: "join" }, T0, WATCHER);
+    expect(owners(s)).toEqual(["RoelerNL", "Hashul", "Watch", "KiwiGuy26"]); // turn in 840 s, still < 900: last
+    s = apply(s, { type: "join" }, T0, BOSS);
+    // Turn in 1080 s >= 900: KiwiGuy stops moving back.
+    expect(owners(s)).toEqual(["RoelerNL", "Hashul", "Watch", "Boss", "KiwiGuy26"]);
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["RoelerNL", "Hashul", "Watch", "Boss", "KiwiGuy26", "RoelerNL"]);
+  });
+
+  it("works when the call comes before the hospital time is known", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "join" }, T0, ROELER);
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn: 900 }] }, T0 + 500);
+    s = apply(s, { type: "join" }, T0 + 500, HASHUL);
+    expect(owners(s)).toEqual(["RoelerNL", "Hashul", "KiwiGuy26"]);
+  });
+
+  it("target out of hospital: the card stops moving back", () => {
+    let s = hospClaim(900);
+    s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Okay" }] });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["KiwiGuy26", "RoelerNL"]);
+  });
+
+  it("a card moved by hand stays where it was put", () => {
+    let s = hospClaim(900);
+    s = apply(s, { type: "join" }, T0, ROELER);
+    s = apply(s, { type: "admin", action: "reorder", slotId: s.slots.find((x) => x.owner === "KiwiGuy26").id, toIndex: 0 }, T0, BOSS);
+    s = apply(s, { type: "join" }, T0, HASHUL);
+    expect(owners(s)).toEqual(["KiwiGuy26", "RoelerNL", "Hashul"]);
+  });
+
+  it("hospital with no countdown on the page: tag, no move", () => {
     let s = liveRoom();
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital" }] });
     s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
-    expect(s.slots[0]).toMatchObject({ target: "outside", autoSwitched: true });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["KiwiGuy26", "RoelerNL"]);
+    expect(view(s, null, T0, CONFIG).slots[0].flags).toContain("targetBusy");
+  });
+
+  it("two hospital claims keep their own order behind the ready players", () => {
+    let s = liveRoom();
+    s = apply(s, {
+      type: "targets",
+      targets: [{ id: 4436707, status: "Hospital", outIn: 2000 }, { id: 4299724, status: "Hospital", outIn: 2000 }],
+    });
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c2", "Hashul", 4299724, "Sk8trix")] });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["RoelerNL", "KiwiGuy26", "Hashul"]);
   });
 });
 
@@ -636,11 +737,11 @@ describe("permissions", () => {
     expect(owners(s)).toEqual(["KiwiGuy26", "RoelerNL", "Hashul"]);
   });
 
-  it("roles come from position and grants", () => {
+  it("roles come from position and grants (Chain watchers by name only)", () => {
     const grants = { positions: ["Chain command"], names: ["Hashul"] };
     expect(roleFor({ name: "A", position: "Leader" }, grants, CONFIG)).toBe("leader");
     expect(roleFor({ name: "A", position: "Co-leader" }, grants, CONFIG)).toBe("leader");
-    expect(roleFor({ name: "A", position: "Chain command" }, grants, CONFIG)).toBe("watcher");
+    expect(roleFor({ name: "A", position: "Chain command" }, grants, CONFIG)).toBe("member");
     expect(roleFor({ name: "Hashul", position: "Member" }, grants, CONFIG)).toBe("watcher");
     expect(roleFor({ name: "B", position: "Member" }, grants, CONFIG)).toBe("member");
   });
