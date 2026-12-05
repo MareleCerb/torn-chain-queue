@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue - Step 0 connection test
 // @namespace    chain-queue
-// @version      0.0.2
+// @version      0.0.3
 // @description  Tests which ways a userscript on torn.com can reach the Chain Queue worker. Makes zero requests to torn.com.
 // @match        https://www.torn.com/factions.php*
 // @grant        GM_xmlhttpRequest
@@ -22,18 +22,29 @@
     alert("Chain Queue step 0: paste your worker URL into the WORKER line first.");
   }
   const box = document.createElement("div");
+  box.id = "chain-queue-step0";
   box.style.cssText =
-    "position:fixed;top:90px;left:12px;z-index:2147483647;background:#222;color:#ddd;" +
-    "font:12px monospace;padding:10px 12px;border:1px solid #555;border-radius:6px;max-width:320px;";
+    "margin:8px 0;background:#222;color:#ddd;font:12px monospace;" +
+    "padding:10px 12px;border:1px solid #555;border-radius:6px;";
   box.innerHTML = "<b>Chain Queue step 0</b><br>running tests...";
-  document.body.appendChild(box);
   console.log("[ChainQueue step0] script loaded, worker =", WORKER);
+
+  // Sit right above the war player lists (.faction-war). Torn builds the page late
+  // and rebuilds it on tab changes, so keep watching and re-attach when needed.
+  function mount() {
+    const anchor = document.querySelector(".faction-war");
+    if (anchor && box.nextElementSibling !== anchor) {
+      anchor.parentNode.insertBefore(box, anchor);
+    }
+  }
+  new MutationObserver(mount).observe(document.body, { childList: true, subtree: true });
+  mount();
 
   function show(name, ok, detail) {
     results[name] = { ok, detail };
     console.log("[ChainQueue step0]", name, ok ? "OK" : "FAIL", detail);
     box.innerHTML =
-      "<b>Chain Queue step 0</b><br>" +
+      "<b>Chain Queue step 0</b> <small>(" + WORKER + ")</small><br>" +
       Object.entries(results)
         .map(([k, v]) => (v.ok ? "&#9989; " : "&#10060; ") + k + (v.ok ? "" : " <small>(" + v.detail + ")</small>"))
         .join("<br>");
@@ -41,8 +52,14 @@
 
   // Test A: plain fetch from the page (blocked if Torn's page security forbids outside hosts)
   fetch(WORKER + "/ping")
-    .then((r) => r.json())
-    .then((d) => show("A. page fetch", d.ok === true, "ok"))
+    .then(async (r) => {
+      const text = await r.text();
+      try {
+        show("A. page fetch", JSON.parse(text).ok === true, "ok");
+      } catch (e) {
+        show("A. page fetch", false, "HTTP " + r.status + ", got: " + text.slice(0, 80).replace(/</g, "&lt;"));
+      }
+    })
     .catch((e) => show("A. page fetch", false, String(e.message || e)));
 
   // Test B: WebSocket from the page (best option for live updates)
@@ -79,7 +96,7 @@
         try {
           show("C. GM_xmlhttpRequest", JSON.parse(r.responseText).echo === "hello", "ok");
         } catch (e) {
-          show("C. GM_xmlhttpRequest", false, "bad response");
+          show("C. GM_xmlhttpRequest", false, "HTTP " + r.status + ", got: " + String(r.responseText).slice(0, 80).replace(/</g, "&lt;"));
         }
       },
       onerror: () => show("C. GM_xmlhttpRequest", false, "error"),
