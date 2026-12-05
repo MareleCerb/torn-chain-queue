@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         Chain Queue - Step 0 connection test
 // @namespace    chain-queue
-// @version      0.0.1
+// @version      0.0.2
 // @description  Tests which ways a userscript on torn.com can reach the Chain Queue worker. Makes zero requests to torn.com.
 // @match        https://www.torn.com/factions.php*
 // @grant        GM_xmlhttpRequest
 // @connect      workers.dev
 // @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/step0-test.user.js
+// @downloadURL  https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/step0-test.user.js
 // ==/UserScript==
 
 (function () {
@@ -16,11 +18,16 @@
   const WORKER = "https://YOUR-WORKER-NAME.YOUR-SUBDOMAIN.workers.dev";
 
   const results = {};
+  if (WORKER.includes("YOUR-WORKER-NAME")) {
+    alert("Chain Queue step 0: paste your worker URL into the WORKER line first.");
+  }
   const box = document.createElement("div");
   box.style.cssText =
-    "position:fixed;bottom:12px;right:12px;z-index:99999;background:#222;color:#ddd;" +
+    "position:fixed;top:90px;left:12px;z-index:2147483647;background:#222;color:#ddd;" +
     "font:12px monospace;padding:10px 12px;border:1px solid #555;border-radius:6px;max-width:320px;";
+  box.innerHTML = "<b>Chain Queue step 0</b><br>running tests...";
   document.body.appendChild(box);
+  console.log("[ChainQueue step0] script loaded, worker =", WORKER);
 
   function show(name, ok, detail) {
     results[name] = { ok, detail };
