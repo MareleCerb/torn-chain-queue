@@ -69,6 +69,10 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Unknown hitter | If no report names the hitter within 6 s, it counts as the owner's hit |
 | Auto-switch | Any enemy status other than `Okay` (hospital, travel, abroad, jail) switches the card to Outside |
 | Delete after the war | Queue and hits wiped after 12 h with no reports, or when a leader/watcher clears it |
+| Delete own card | Any member can delete their own cards. Leader/Co-leader/Chain watchers can delete any card |
+| Bonus slot target | Follows the claimer's current CAT call target (Outside when no call), until someone sets it by hand |
+| Torn PDA wait | Long-poll waits 50 s per request (`pollWaitSeconds` in config if it ever needs lowering) |
+| Before Accept | The script sends nothing at all. "Not now" leaves a one-line "Chain Queue is off" with a Turn on button |
 
 ## Card styles
 
@@ -146,7 +150,7 @@ Scripts send `chain` only when the count or bonus changes, or the timer drifts 3
 
 ## Messages
 
-Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `admin`.
+Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `leave`, `admin`, `settings`.
 
 | Type | Fields |
 | --- | --- |
@@ -156,7 +160,13 @@ Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarge
 | `hit` | `n` (chain number or null), `hitter, target, result` (`"hit"` or `"lost"`) |
 | `join` | none (Outside by default) |
 | `setTarget` | `slotId, target` (`"outside"` or `{ id, name }`) |
+| `leave` | `slotId` (own card, or any card for admins) |
 | `admin` | `action`: `reorder` (slotId, toIndex), `add` (owner, target), `remove` (slotId), `setTarget`, `clear` |
+| `settings` | `grants: { positions: [...], names: [...] }`. Leader/Co-leader only. Kept between wars |
+
+Leaders also receive `settings: { grants, positions, names }` in every state (positions and names of members logged in to Chain Queue), for the Settings screen.
+
+CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Listed in config as `catKeyStorage`.
 Worker to script: `config` (selectors, timings, slot rules, colors, flags), `state` (full queue), `error`.
 Scripts never edit the queue directly; the worker decides and broadcasts one state. Duplicate reports are merged by callId and chain number.
 

@@ -34,10 +34,16 @@ Conclusions:
 - [x] Login built now (owner said no temporary dev auth): `/login` makes one Torn API call (`user?selections=profile`, Public key), stores a random 24 h token in the room's SQLite, drops the key. No secret to configure.
 - [x] Local end-to-end test with a fake Torn API: login, refusals, send, stream, poll, alarms.
 
-## Step 2: consent + settings
+## Step 2: consent + settings (DONE 2026-12-05)
 
-- [ ] Consent screen + ToS table in the script (see SPEC.md). One Accept click, then the script reads CAT's key and calls `/login` once a day.
-- [ ] Settings for Leader/Co-leader: Chain watcher grants by position and by name (grants already stored and used by the room; needs a `/send` admin action and the Settings screen).
+- [x] Userscript `userscript/chain-queue.user.js` v0.2.0 (replaces nothing, Step 0 script stays as reference).
+- [x] Consent screen + ToS table above the war list. Nothing is sent before Accept. "Not now" turns it off (Turn on button, or Tampermonkey menu "show consent again").
+- [x] Login: reads CAT's key from the page (`cat_api_key_script`), calls `/login`, keeps only the 24 h token. Re-login on expiry.
+- [x] Live link: SSE stream on desktop, long-poll on Torn PDA, auto fallback to long-poll if the stream gives nothing in 12 s, reconnect with backoff.
+- [x] Settings for Leader/Co-leader: Chain watcher grants by position (Leader/Co-leader not offered) and by name. Saved in the room, applied to every open connection right away.
+- [x] Rules: members can delete their own cards (`leave`); bonus slot follows the claimer's CAT call target. 69 unit tests.
+- [x] Browser test (Playwright, fake Torn page + fake CAT key + local worker): 17 checks, desktop and PDA modes.
+- [ ] In game: install the script, Accept, check "Connected as <you> (Leader)". Then a second member checks their role.
 
 ## Step 3: readers
 
@@ -58,12 +64,6 @@ Conclusions:
 ## Step 6: live termed war
 
 - [ ] Whole faction, one Chain watcher on standby. Collect feedback.
-
-## Open questions for the owner
-
-- Can a member remove their own + card? Today only Leader/Co-leader/Chain watchers can remove cards (an un-call in CAT still removes a Call card).
-- Bonus slot default target: Outside for now. Should it use the claimer's CAT call target when they have one?
-- Torn PDA: does `GM_xmlhttpRequest` wait 50 s without timing out? If not, lower `pollWaitSeconds` in config.
 
 ## To confirm in game
 

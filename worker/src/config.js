@@ -3,7 +3,11 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-05.1",
+  version: "2026-12-05.2",
+
+  // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
+  // Read once a day, only after the member clicked Accept. First match wins.
+  catKeyStorage: ["cat_api_key_script", "cat_torn_api_key"],
 
   // CAT and Torn selectors, read from saved pages on 2026-12-05.
   selectors: {

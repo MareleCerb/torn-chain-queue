@@ -110,6 +110,7 @@ function newSlot(state, fields) {
     takenBy: null,
     lostVs: null,
     missed: 0,
+    manual: false,
     ...fields,
   };
 }
@@ -291,6 +292,24 @@ function applyJoin(state, player) {
   return null;
 }
 
+// A member deletes one of their own cards. Admins can delete any card (admin remove).
+function applyLeave(state, ev, player) {
+  const slot = state.slots.find((s) => s.id === ev.slotId && s.pendingN == null);
+  if (!slot) return "no_slot";
+  if (slot.owner !== player.name && !isAdmin(player.role)) return "forbidden";
+  removeSlot(state, slot.id);
+  return null;
+}
+
+// Chain watcher grants set by Leader/Co-leader in Settings.
+export function cleanGrants(g) {
+  if (!g || typeof g !== "object") return null;
+  const list = (v, max, clean) =>
+    Array.isArray(v) ? [...new Set(v.map(clean).filter(Boolean))].slice(0, max) : [];
+  const pos = (v) => (typeof v === "string" && /^[\w .'&-]{1,40}$/.test(v.trim()) ? v.trim() : null);
+  return { positions: list(g.positions, 30, pos), names: list(g.names, 100, cleanName) };
+}
+
 // Change a card's target.
 // A member can only switch their own card to Outside. Admins can set any target.
 function applySetTarget(state, ev, player) {
@@ -301,6 +320,7 @@ function applySetTarget(state, ev, player) {
   const own = slot.owner === player.name && target === "outside";
   if (!own && !isAdmin(player.role)) return "forbidden";
   slot.target = target;
+  slot.manual = true;
   slot.graceUntil = null;
   slot.autoSwitched = false;
   slot.lostVs = null;
@@ -372,6 +392,15 @@ function settle(state, now, config) {
       }
     }
     if (p.hitter != null || now - p.at >= tm.hitWaitMs) finishPending(state, p, config);
+  }
+
+  // Bonus slot follows the claimer's CAT call target (Outside if no call),
+  // until someone sets its target by hand.
+  for (const s of state.slots) {
+    if (s.bonusN == null || s.manual || s.pendingN != null) continue;
+    const c = Object.values(state.calls).find((x) => x.caller === s.owner);
+    s.target = c ? { id: c.targetId, name: c.targetName } : "outside";
+    s.autoSwitched = false;
   }
 
   // Called target in hospital, travelling, jail...: switch to Outside.
@@ -465,6 +494,9 @@ export function reduce(prev, ev, ctx) {
       break;
     case "setTarget":
       error = applySetTarget(state, ev, player);
+      break;
+    case "leave":
+      error = applyLeave(state, ev, player);
       break;
     case "admin":
       error = applyAdmin(state, ev, player);

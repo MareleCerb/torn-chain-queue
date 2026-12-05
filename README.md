@@ -8,7 +8,16 @@ Chain Queue: a companion userscript to CAT Script v3 for Torn termed wars. It sh
 - `docs/ROADMAP.md`: status, Step 0 results, next steps
 - `CLAUDE.md`: working notes for Claude sessions
 
-## Current stage: Step 1 done (worker core), Step 2 (consent + settings) next
+## Install (members)
+
+Open this link with Tampermonkey (desktop) or add it in Torn PDA's userscripts:
+https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/chain-queue.user.js
+
+Needs CAT Script v3 with your API key set. Go to your faction war page and click Accept.
+
+## Current stage: Step 2 done (consent + login + settings), Step 3 (page readers) next
+
+- `userscript/chain-queue.user.js`: the member script (consent, login, live link, Settings).
 
 - `worker/src/index.js`: router (`/ping`, `/config`, `/login`, `/stream`, `/poll`, `/send`).
 - `worker/src/room.js`: war room, one SQLite Durable Object per faction.

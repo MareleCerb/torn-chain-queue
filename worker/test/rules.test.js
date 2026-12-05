@@ -9,6 +9,7 @@ import {
   alertFor,
   nextDeadline,
   timerNow,
+  cleanGrants,
 } from "../src/rules.js";
 
 // ---------- helpers ----------
@@ -217,6 +218,76 @@ describe("bonus slot from CAT [claim]", () => {
     s = apply(s, { type: "hit", n: 250, hitter: "Hashul" }, T0 + 1000);
     s = apply(s, { type: "chain", count: 250, timer: 300 }, T0 + 1000);
     expect(owners(s)).toEqual(["KiwiGuy26"]);
+  });
+});
+
+describe("bonus slot follows the claimer's CAT target", () => {
+  function claimed() {
+    return apply(initialState(), { type: "chain", count: 247, timer: 200, nextBonus: 250, claimer: "Hashul" });
+  }
+  const bonusSlot = (s) => s.slots.find((x) => x.bonusN);
+
+  it("is Outside when the claimer has no call", () => {
+    expect(bonusSlot(claimed()).target).toBe("outside");
+  });
+
+  it("uses the claimer's call target, and follows when it changes", () => {
+    let s = apply(claimed(), { type: "calls", calls: [call("c9", "Hashul", 4299724, "Sk8trix")] });
+    expect(bonusSlot(s).target).toEqual({ id: 4299724, name: "Sk8trix" });
+    s = apply(s, { type: "calls", calls: [call("c9", "Hashul", 777, "Other")] });
+    expect(bonusSlot(s).target).toEqual({ id: 777, name: "Other" });
+    s = apply(s, { type: "calls", calls: [] });
+    expect(bonusSlot(s).target).toBe("outside");
+  });
+
+  it("switches to Outside when that target goes to hospital", () => {
+    let s = apply(claimed(), { type: "calls", calls: [call("c9", "Hashul", 4299724, "Sk8trix")] });
+    s = apply(s, { type: "targets", targets: [{ id: 4299724, status: "Hospital" }] });
+    expect(bonusSlot(s)).toMatchObject({ target: "outside", autoSwitched: true });
+  });
+
+  it("keeps a target set by hand", () => {
+    let s = apply(claimed(), { type: "calls", calls: [call("c9", "Hashul", 4299724, "Sk8trix")] });
+    s = apply(s, { type: "setTarget", slotId: bonusSlot(s).id, target: "outside" }, T0, HASHUL);
+    s = apply(s, { type: "calls", calls: [call("c9", "Hashul", 777, "Other")] });
+    expect(bonusSlot(s).target).toBe("outside");
+  });
+});
+
+describe("delete own card", () => {
+  function two() {
+    let s = liveRoom();
+    s = apply(s, { type: "join" }, T0, KIWI);
+    return apply(s, { type: "join" }, T0, HASHUL);
+  }
+
+  it("a member can delete their own card", () => {
+    let s = two();
+    s = apply(s, { type: "leave", slotId: s.slots[0].id }, T0, KIWI);
+    expect(owners(s)).toEqual(["Hashul"]);
+  });
+
+  it("a member cannot delete someone else's card", () => {
+    const s = two();
+    expect(run(s, { type: "leave", slotId: s.slots[1].id }, T0, KIWI).error).toBe("forbidden");
+  });
+
+  it("a Chain watcher can", () => {
+    let s = two();
+    s = apply(s, { type: "leave", slotId: s.slots[1].id }, T0, WATCHER);
+    expect(owners(s)).toEqual(["KiwiGuy26"]);
+  });
+});
+
+describe("settings grants", () => {
+  it("keeps clean positions and names, drops junk and duplicates", () => {
+    expect(
+      cleanGrants({
+        positions: ["Chain command", "Blade master", "Chain command", "<b>x</b>", 5],
+        names: ["Hashul", "Hashul", "bad name!"],
+      })
+    ).toEqual({ positions: ["Chain command", "Blade master"], names: ["Hashul"] });
+    expect(cleanGrants(null)).toBeNull();
   });
 });
 

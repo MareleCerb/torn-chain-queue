@@ -7,7 +7,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { CONFIG } from "./config.js";
-import { initialState, reduce, view, roleFor, nextDeadline, cleanName } from "./rules.js";
+import { initialState, reduce, view, roleFor, nextDeadline, cleanName, cleanGrants } from "./rules.js";
 
 const MAX_BODY = 32 * 1024;
 
@@ -80,9 +80,26 @@ export class WarRoom extends DurableObject {
     if (!me) return json({ ok: false, error: "unauthorized" }, 401);
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment(me);
-    server.send(JSON.stringify(view(this.state, me, Date.now(), CONFIG)));
+    // Store who it is, not the role: the role is worked out again on every push,
+    // so a new Chain watcher grant applies right away.
+    server.serializeAttachment({ pid: me.pid, name: me.name, position: me.position });
+    server.send(JSON.stringify(this.viewFor(me, Date.now())));
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // State for one member. Leaders also get what the Settings screen needs.
+  viewFor(who, now) {
+    const me = { ...who, role: roleFor(who, this.grants, CONFIG) };
+    const v = view(this.state, me, now, CONFIG);
+    if (me.role === "leader") {
+      const rows = this.sql.exec("SELECT DISTINCT name, position FROM sessions WHERE exp > ?", now).toArray();
+      v.settings = {
+        grants: this.grants,
+        positions: [...new Set(rows.map((r) => r.position).filter(Boolean))].sort(),
+        names: [...new Set(rows.map((r) => r.name))].sort(),
+      };
+    }
+    return v;
   }
 
   // One message from a member's script.
@@ -99,6 +116,18 @@ export class WarRoom extends DurableObject {
     }
     if (ev && ev.type === "tick") return json({ ok: false, error: "bad_type" }, 400);
     const now = Date.now();
+
+    // Settings: only Leader and Co-leader. Kept between wars (not wiped with the queue).
+    if (ev && ev.type === "settings") {
+      if (me.role !== "leader") return json({ ok: false, error: "forbidden" }, 403);
+      const grants = cleanGrants(ev.grants);
+      if (!grants) return json({ ok: false, error: "bad_grants" }, 400);
+      this.grants = grants;
+      this.save("grants", grants);
+      this.broadcast(now);
+      return json({ ok: true, grants });
+    }
+
     const r = this.step(ev, me, now);
     if (r.error) return json({ ok: false, error: r.error }, 400);
     return json({ ok: true, version: this.state.version });
@@ -119,8 +148,7 @@ export class WarRoom extends DurableObject {
   broadcast(now) {
     for (const ws of this.ctx.getWebSockets()) {
       try {
-        const me = ws.deserializeAttachment();
-        ws.send(JSON.stringify(view(this.state, me, now, CONFIG)));
+        ws.send(JSON.stringify(this.viewFor(ws.deserializeAttachment(), now)));
       } catch {
         // A closed socket: the front Worker reconnects on its own.
       }
