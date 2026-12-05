@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue - Step 0 connection test
 // @namespace    chain-queue
-// @version      0.0.4
+// @version      0.0.5
 // @description  Tests which ways a userscript on torn.com can reach the Chain Queue worker. Makes zero requests to torn.com.
 // @match        https://www.torn.com/factions.php*
 // @grant        GM_xmlhttpRequest
@@ -107,6 +107,43 @@
     });
   } else {
     show("C. GM_xmlhttpRequest", false, "not available here");
+  }
+
+  // Test E: live push through GM_xmlhttpRequest streaming (Server-Sent Events).
+  // Passes only if events arrive spread over time (real streaming, not one buffered blob).
+  if (typeof GM_xmlhttpRequest === "function") {
+    const arrivals = [];
+    const timer = setTimeout(() => show("E. GM stream (live push)", false, "timeout, got " + arrivals.length + " events"), 12000);
+    GM_xmlhttpRequest({
+      method: "GET",
+      url: WORKER + "/stream",
+      responseType: "stream",
+      onloadstart: async (r) => {
+        try {
+          const reader = r.response.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            let cut;
+            while ((cut = buf.indexOf("\n\n")) >= 0) {
+              buf = buf.slice(cut + 2);
+              arrivals.push(Date.now());
+            }
+          }
+          clearTimeout(timer);
+          const spread = arrivals.length ? arrivals.at(-1) - arrivals[0] : 0;
+          show("E. GM stream (live push)", arrivals.length === 5 && spread >= 2500,
+            arrivals.length + " events over " + spread + " ms");
+        } catch (e) {
+          clearTimeout(timer);
+          show("E. GM stream (live push)", false, String(e.message || e));
+        }
+      },
+      onerror: () => { clearTimeout(timer); show("E. GM stream (live push)", false, "error"); },
+    });
   }
 
   // Test D: Torn PDA's own HTTP helper (only exists inside Torn PDA)

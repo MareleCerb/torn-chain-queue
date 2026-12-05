@@ -9,7 +9,7 @@ const CORS = {
 };
 
 export default {
-  async fetch(request) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
@@ -24,6 +24,24 @@ export default {
     if (url.pathname === "/echo" && request.method === "POST") {
       const body = await request.text();
       return json({ ok: true, via: "http-post", echo: body, serverTime: Date.now() });
+    }
+
+    // Test E: streaming push (Server-Sent Events): 5 events, 1 second apart
+    if (url.pathname === "/stream") {
+      const { readable, writable } = new TransformStream();
+      const writer = writable.getWriter();
+      const enc = new TextEncoder();
+      const pump = (async () => {
+        for (let i = 1; i <= 5; i++) {
+          await writer.write(enc.encode(`data: ${JSON.stringify({ i, serverTime: Date.now() })}\n\n`));
+          if (i < 5) await new Promise((r) => setTimeout(r, 1000));
+        }
+        await writer.close();
+      })();
+      ctx.waitUntil(pump);
+      return new Response(readable, {
+        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", ...CORS },
+      });
     }
 
     // Test 2: WebSocket
