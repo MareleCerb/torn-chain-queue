@@ -73,6 +73,8 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Bonus slot target | Follows the claimer's current CAT call target (Outside when no call), until someone sets it by hand |
 | Torn PDA wait | Long-poll waits 50 s per request (`pollWaitSeconds` in config if it ever needs lowering) |
 | Before Accept | The script sends nothing at all. "Not now" leaves a one-line "Chain Queue is off" with a Turn on button |
+| Chain view | The panel shows on the chain view too, above "Recent attacks" |
+| Danger colors | "Lost vs target" and the chain-at-risk flash stay red, the only color outside The Great Stag palette |
 
 ## Card styles
 
@@ -118,7 +120,8 @@ Saved pages: player list view (`#/war/rank`) and chain view (`#/war/chain`). Tri
 
 | Data | Selector | Example | Where |
 | --- | --- | --- | --- |
-| Panel anchor | `.faction-war` (insert our panel before it) | | Player list view only |
+| Panel anchor | `.faction-war` (insert our panel before it) | | Player list view |
+| Panel anchor, chain view | `.chain-attacks-title` (insert our panel before it) | | Chain view |
 | Chain count | `.chain-box-center-stat` | 398 | Both views |
 | Chain timer | `.chain-box-timeleft` | 04:35 | Both views |
 | Next bonus / claim | `#cat-bonus-claim-row` | Next bonus (500): unclaimed [claim] | Both views |
@@ -139,7 +142,7 @@ Hit detection layers (merged by the worker, deduplicated by chain number):
 ## Readers (member script)
 
 - One MutationObserver on the page (nodes, text, and the `data-call-state`, `class`, `data-cat-status` attributes). Each burst of changes is read once, 250 ms later.
-- Readers start only after Accept, once the live link is up. They run on every war view (rank and chain), even where the panel is not shown.
+- Readers start only after Accept, once the live link is up. They run on every war view (rank and chain).
 - `chain`: sent when the count, bonus or claimer changes, or the timer drifts 3 s or more from the expected countdown. A bonus claimer shown as "you" is sent as the member's own name.
 - `calls`: full list, sent only when it changes. Never sent when the page has no Call buttons (chain view), so a member on the chain view cannot wipe the queue.
 - `targets`: only the enemies whose status changed. Never sent without an enemy list.

@@ -3,7 +3,7 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-05.3",
+  version: "2026-12-05.4",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
@@ -13,6 +13,7 @@ export const CONFIG = {
   // (player list view #/war/rank and chain view #/war/chain).
   selectors: {
     panelAnchor: ".faction-war",
+    panelAnchorChain: ".chain-attacks-title", // chain view: the panel sits above Recent attacks
     chainCount: ".chain-box-center-stat",
     chainTimer: ".chain-box-timeleft",
     bonusClaimRow: "#cat-bonus-claim-row",
@@ -133,7 +134,7 @@ export const CONFIG = {
     bonus: { border: "2px solid #C9A84C", background: "#3A3326" },
     autoSwitched: { border: "2px dashed #A08F5A", badge: "switched" },
     taken: { background: "#171717", color: "#6F6F6F" },
-    // Red is outside the palette: kept for the two danger states until the owner decides.
+    // Red is outside the palette: kept on purpose for the two danger states (owner decision).
     lost: { outline: "2px solid #e03131" },
     afk: { opacity: 0.45, badge: "AFK" },
     atRisk: { animation: "panelFlash", color: "#e03131" },

@@ -226,9 +226,9 @@ async function api(path, token, body) {
     const row = [...document.querySelectorAll(".chain-attacks-list li")].find((r) => r.querySelector(".attack-number").textContent === "#216");
     row.querySelector(".left-player a[href*='step=profile']").setAttribute("href", "https://www.torn.com/factions.php?step=profile&ID=51569");
   });
-  check(!(await cv.evaluate(() => !!document.querySelector("#chain-queue"))), "no panel on the chain view (no player list to sit above)");
-  await cv.evaluate(() => window.GM_setValue("cq_consent", "accepted"));
-  await cv.evaluate(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
+  await waitText(cv, /Accept/);
+  check(await cv.evaluate(() => document.querySelector("#chain-queue").nextElementSibling.className === "chain-attacks-title"), "chain view: panel sits right above Recent attacks");
+  await cv.click("text=Accept");
   const end = Date.now() + 10000;
   while (Date.now() < end && !cv.sent.some((m) => m.type === "hit")) await cv.waitForTimeout(250);
   await cv.waitForTimeout(1000);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.3.0
+// @version      0.3.1
 // @description  Companion to CAT Script v3: a shared chain hit queue above the faction war list. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -24,7 +24,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.3.0";
+  const VERSION = "0.3.1";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -40,7 +40,7 @@
   let config = {
     catKeyStorage: ["cat_api_key_script", "cat_torn_api_key"],
     timings: { pollWaitSeconds: 50 },
-    selectors: { panelAnchor: ".faction-war" },
+    selectors: { panelAnchor: ".faction-war", panelAnchorChain: ".chain-attacks-title" },
   };
 
   // ---------- storage (Tampermonkey storage, or a prefixed localStorage fallback) ----------
@@ -752,7 +752,11 @@
     showSettings: false,
 
     mount() {
-      const anchor = document.querySelector((config.selectors && config.selectors.panelAnchor) || ".faction-war");
+      // Player list view: above the war list. Chain view: above Recent attacks.
+      const sel = config.selectors || {};
+      const anchor =
+        document.querySelector(sel.panelAnchor || ".faction-war") ||
+        document.querySelector(sel.panelAnchorChain || ".chain-attacks-title");
       if (!anchor) return false;
       if (!this.root) {
         if (!document.getElementById("chain-queue-css")) document.head.append(h("style", { id: "chain-queue-css" }, css));
@@ -924,8 +928,7 @@
     return /#\/war\//.test(location.hash) || !!document.querySelector((config.selectors && config.selectors.panelAnchor) || ".faction-war");
   }
 
-  // The link and the readers run on every war page view (also the chain view, which has no
-  // player list). The panel shows where its anchor exists.
+  // The link, the readers and the panel run on every war page view (player list and chain view).
   function tick() {
     const war = onWarPage();
     if (war) ui.mount();

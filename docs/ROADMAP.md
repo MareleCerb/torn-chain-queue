@@ -50,13 +50,14 @@ Conclusions:
 - [x] Selectors checked against the two saved pages (player list view and chain view). Fixes: enemy status read from the `.status` class (the text is a countdown or a country), termed flag in `#cat-war-status-bar`, our members from `li.your`, hitter faction from the profile link, kill feed time from `.cat-kf-ago[data-ts]`.
 - [x] Readers in `userscript/chain-queue.user.js` v0.3.0, between `READERS:BEGIN` and `READERS:END`: chain box, calls, enemy statuses, kill feed, Recent attacks, termed flag, our members. Rules in SPEC.md "Readers".
 - [x] Send only changes. Selectors and timings from worker config (`2026-12-05.3`).
-- [x] The link and readers run on the chain view too (no panel there: it has no `.faction-war`).
+- [x] The link, readers and panel run on the chain view too (panel above "Recent attacks", v0.3.1).
+- [x] In game (v0.3.0): connected, live stream, "Reading: chain 425, 9 calls, 20 enemies, 1 kill feed lines, termed war".
 - [x] Panel recolored with The Great Stag palette, footer tagline with links.
 - [x] Tests: 15 reader unit tests on trimmed copies of the saved pages (`test-e2e/fixtures/`, 84 unit tests in total). Browser test sections 8 and 9: readers on both saved pages, countdown sends nothing, only changes are sent, enemy hits and old rows are skipped.
 
 ## Step 4: panel
 
-- [ ] Mount above `.faction-war` on `#/war/rank` (re-attach on SPA re-renders, as the Step 0 script does).
+- [ ] Mount above `.faction-war` on `#/war/rank` and above `.chain-attacks-title` on `#/war/chain` (re-attach on SPA re-renders, as the Step 0 script does).
 - [ ] Cards, card styles, empty slots, + slot, Queue full, Outside needed, collapse header.
 - [ ] Chain watcher controls (drag reorder, target dropdown, remove), Settings screen for Leader/Co-leader.
 
