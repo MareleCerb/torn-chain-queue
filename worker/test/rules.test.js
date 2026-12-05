@@ -10,6 +10,7 @@ import {
   nextDeadline,
   timerNow,
   cleanGrants,
+  withDefaults,
 } from "../src/rules.js";
 
 // ---------- helpers ----------
@@ -196,6 +197,8 @@ describe("bonus slot from CAT [claim]", () => {
       [251, "Boss"],
     ]);
     expect(v.slots[2].flags).toContain("bonus");
+    // Claimed bonus cards are pinned (cannot be dragged); regular cards are not.
+    expect(v.slots.slice(0, 4).map((c) => c.pinned)).toEqual([false, false, true, false]);
   });
 
   it("marks an empty bonus slot as bonus too", () => {
@@ -285,9 +288,65 @@ describe("settings grants", () => {
       cleanGrants({
         positions: ["Chain command", "Blade master", "Chain command", "<b>x</b>", 5],
         names: ["Hashul", "Hashul", "bad name!"],
+        leaders: ["Hashul", "x y"],
       })
-    ).toEqual({ positions: ["Chain command", "Blade master"], names: ["Hashul"] });
+    ).toEqual({ positions: ["Chain command", "Blade master"], names: ["Hashul"], leaders: ["Hashul"] });
     expect(cleanGrants(null)).toBeNull();
+    expect(cleanGrants({}).leaders).toEqual([]);
+  });
+});
+
+describe("Full control by name", () => {
+  it("a name in the Full control list is a leader (Settings + full control)", () => {
+    const grants = { positions: [], names: [], leaders: ["Hashul"] };
+    expect(roleFor({ name: "Hashul", position: "Member" }, grants, CONFIG)).toBe("leader");
+    expect(roleFor({ name: "KiwiGuy26", position: "Member" }, grants, CONFIG)).toBe("member");
+  });
+
+  it("Hashul has Full control in Ethereal Blade by default, as if a leader added him", () => {
+    const g = withDefaults(null, 50424, CONFIG);
+    expect(g.leaders).toEqual(["Hashul"]);
+    expect(roleFor({ name: "Hashul", position: "Member" }, g, CONFIG)).toBe("leader");
+    // Old saved grants without the list also get the default.
+    expect(withDefaults({ positions: ["Chain command"], names: [] }, 50424, CONFIG).leaders).toEqual(["Hashul"]);
+  });
+
+  it("only in Ethereal Blade", () => {
+    expect(withDefaults(null, 99999, CONFIG).leaders).toEqual([]);
+  });
+
+  it("a leader can remove him: a saved list wins over the default", () => {
+    const saved = cleanGrants({ positions: [], names: [], leaders: [] });
+    const g = withDefaults(saved, 50424, CONFIG);
+    expect(g.leaders).toEqual([]);
+    expect(roleFor({ name: "Hashul", position: "Member" }, g, CONFIG)).toBe("member");
+  });
+});
+
+describe("enemy list for the target dropdown", () => {
+  it("admins get enemy names with statuses, available first; members do not", () => {
+    let s = initialState();
+    s = apply(s, {
+      type: "targets",
+      targets: [
+        { id: 4436707, status: "Hospital", name: "OynxVale" },
+        { id: 3678388, status: "Okay", name: "LockeCole" },
+        { id: 2393689, status: "Okay", name: "Master_Insane" },
+      ],
+    });
+    const v = view(s, WATCHER, T0, CONFIG);
+    expect(v.enemies.map((e) => e.name)).toEqual(["LockeCole", "Master_Insane", "OynxVale"]);
+    expect(v.enemies[2]).toEqual({ id: 4436707, name: "OynxVale", status: "Hospital", ok: false });
+    expect(view(s, KIWI, T0, CONFIG).enemies).toBeUndefined();
+  });
+
+  it("clear keeps enemy names and statuses", () => {
+    let s = initialState();
+    s = apply(s, { type: "targets", targets: [{ id: 3678388, status: "Okay", name: "LockeCole" }] });
+    s = apply(s, { type: "join" });
+    s = apply(s, { type: "admin", action: "clear" }, T0, BOSS);
+    expect(s.slots).toHaveLength(0);
+    expect(view(s, BOSS, T0, CONFIG).enemies).toHaveLength(1);
   });
 });
 

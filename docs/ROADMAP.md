@@ -55,11 +55,15 @@ Conclusions:
 - [x] Panel recolored with The Great Stag palette, footer tagline with links.
 - [x] Tests: 15 reader unit tests on trimmed copies of the saved pages (`test-e2e/fixtures/`, 84 unit tests in total). Browser test sections 8 and 9: readers on both saved pages, countdown sends nothing, only changes are sent, enemy hits and old rows are skipped.
 
-## Step 4: panel
+## Step 4: panel (DONE 2026-12-06)
 
-- [ ] Mount above `.faction-war` on `#/war/rank` and above `.chain-attacks-title` on `#/war/chain` (re-attach on SPA re-renders, as the Step 0 script does).
-- [ ] Cards, card styles, empty slots, + slot, Queue full, Outside needed, collapse header.
-- [ ] Chain watcher controls (drag reorder, target dropdown, remove), Settings screen for Leader/Co-leader.
+- [x] Mount above `.faction-war` on `#/war/rank` and above `.chain-attacks-title` on `#/war/chain`, re-attached when Torn redraws.
+- [x] Cards, card styles from config (palette), empty slots, + slot, Queue full, Outside needed, collapse header. Live countdown of the timer and time estimates.
+- [x] Chain watcher controls: target dropdown, up/down arrows (Torn PDA), drag and drop (desktop), remove, Add to queue, Clear queue.
+- [x] Settings: Full control by name (new) and Chain watchers. Hashul has Full control by default in faction 50424, removable by a leader.
+- [x] Worker: `leaders` grants, `enemies` list for admins, `pinned` on bonus cards, Clear keeps enemy statuses. 90 unit tests.
+- [x] Browser test sections 10 and 11 (cards on the saved page, every control, member view, Queue full): 63 checks.
+- [ ] In game: check the cards during a war.
 
 ## Step 5: alerts
 

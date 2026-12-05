@@ -7,7 +7,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { CONFIG } from "./config.js";
-import { initialState, reduce, view, roleFor, nextDeadline, cleanName, cleanGrants } from "./rules.js";
+import { initialState, reduce, view, roleFor, nextDeadline, cleanName, cleanGrants, withDefaults } from "./rules.js";
 
 const MAX_BODY = 32 * 1024;
 
@@ -21,7 +21,9 @@ export class WarRoom extends DurableObject {
         "CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, pid INTEGER, name TEXT, position TEXT, exp INTEGER)"
       );
       this.state = this.load("state") || initialState();
-      this.grants = this.load("grants") || { positions: [], names: [] };
+      // Faction of this room (saved at the first login), for the default Full control list.
+      this.factionId = this.load("factionId");
+      this.grants = withDefaults(this.load("grants"), this.factionId, CONFIG);
     });
   }
 
@@ -65,6 +67,11 @@ export class WarRoom extends DurableObject {
     const name = cleanName(body.name);
     if (!name || !Number.isInteger(body.pid)) return json({ ok: false, error: "bad_session" }, 400);
     const now = Date.now();
+    if (this.factionId == null && Number.isInteger(body.factionId)) {
+      this.factionId = body.factionId;
+      this.save("factionId", this.factionId);
+      this.grants = withDefaults(this.load("grants"), this.factionId, CONFIG);
+    }
     this.sql.exec("DELETE FROM sessions WHERE exp < ?", now);
     const token = body.factionId + "." + randomToken();
     const exp = now + CONFIG.timings.sessionHours * 3600 * 1000;

@@ -3,7 +3,7 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-05.4",
+  version: "2026-12-06.1",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
@@ -92,6 +92,12 @@ export const CONFIG = {
     fullControl: ["Leader", "Co-leader"],
   },
 
+  // Players with Full control (same as Leader) by default, per faction ID.
+  // Used until a leader saves Settings; after that the saved list wins, so leaders can remove them.
+  defaultFullControl: {
+    50424: ["Hashul"],
+  },
+
   // The Great Stag palette. Panel and cards draw only with these.
   palette: {
     obsidianDeep: "#050505",
@@ -137,6 +143,11 @@ export const CONFIG = {
     // Red is outside the palette: kept on purpose for the two danger states (owner decision).
     lost: { outline: "2px solid #e03131" },
     afk: { opacity: 0.45, badge: "AFK" },
+    empty: { background: "#0F0F0F", border: "1px dashed #333333", color: "#6F6F6F" },
+    outsideNeeded: { background: "#141414", border: "1px dashed #C9A84C", color: "#E8E8E8" },
+    plus: { background: "#0F0F0F", border: "1px dashed #3D3D3D", color: "#A0A0A0" },
+    queueFull: { background: "#141414", border: "1px solid #3A3326", color: "#A08F5A" },
+    mine: { nameColor: "#E8C96A" },
     atRisk: { animation: "panelFlash", color: "#e03131" },
   },
 

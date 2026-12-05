@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.3.1
+// @version      0.4.0
 // @description  Companion to CAT Script v3: a shared chain hit queue above the faction war list. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -24,7 +24,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.3.1";
+  const VERSION = "0.4.0";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -214,7 +214,7 @@
       for (const r of rows) {
         const id = parseCount(r.getAttribute(sel.enemyIdAttr || "data-cat-uid"));
         const status = statusOf(r.querySelector(sel.enemyStatus), sel.statusClasses);
-        if (id && status) out.push({ id, status });
+        if (id && status) out.push({ id, status, name: playerName(r, sel) });
       }
       return out;
     }
@@ -398,6 +398,7 @@
       const tg = Readers.targets(doc, sel);
       if (tg) {
         const prev = this.last.targets || {};
+        // Names ride along, so leaders can pick any enemy as a target.
         const changedTargets = tg.filter((x) => prev[x.id] !== x.status);
         if (changedTargets.length) {
           this.last.targets = { ...prev, ...Object.fromEntries(tg.map((x) => [x.id, x.status])) };
@@ -676,8 +677,10 @@
   }
 
   let lastState = null;
+  let stateAt = 0; // when lastState arrived, for the local countdown
   function onState(st) {
     lastState = st;
+    stateAt = Date.now();
     link.version = st.version;
     if (st.configVersion && config.version && st.configVersion !== config.version) loadConfig();
     ui.set("live");
@@ -732,6 +735,34 @@
 #chain-queue label{display:block;margin:3px 0;color:#B5B5B5}
 #chain-queue input[type=checkbox]{accent-color:#C9A84C}
 #chain-queue textarea{width:100%;min-height:48px;background:#0F0F0F;color:#DCDCDC;border:1px solid #3D3D3D;border-radius:4px}
+#chain-queue .cq-bar{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;margin:4px 0 8px;color:#DCDCDC}
+#chain-queue .cq-timer{font-variant-numeric:tabular-nums;color:#F5F5F5;font-weight:bold}
+#chain-queue .cq-cards{display:flex;flex-direction:column;gap:6px}
+#chain-queue .cq-card{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:5px;background:#171717;border:1px solid #2A2A2A;flex-wrap:wrap;min-height:30px;color:#B5B5B5}
+#chain-queue .cq-card[draggable=true]{cursor:grab}
+#chain-queue .cq-card.cq-over{box-shadow:inset 0 2px 0 #C9A84C}
+#chain-queue .cq-n{font-weight:bold;color:#DCDCDC;min-width:44px;font-variant-numeric:tabular-nums}
+#chain-queue .cq-who{flex:1 1 170px;min-width:0}
+#chain-queue .cq-owner{color:#E8E8E8;font-weight:bold}
+#chain-queue .cq-mine{color:#E8C96A}
+#chain-queue .cq-tgt{color:#A0A0A0}
+#chain-queue .cq-tgt a{color:#DCDCDC;text-decoration:none}
+#chain-queue .cq-tgt a:hover{color:#E8C96A;text-decoration:underline}
+#chain-queue .cq-badge{display:inline-block;font-size:10px;line-height:14px;padding:0 5px;margin-left:6px;border-radius:3px;background:#242424;color:#DCDCDC;border:1px solid #3D3D3D;text-transform:uppercase;letter-spacing:.4px}
+#chain-queue .cq-badge.cq-gold{background:#3A3326;color:#F2D98A;border-color:#8A6F2E}
+#chain-queue .cq-eta{color:#8A8A8A;font-size:12px;font-variant-numeric:tabular-nums}
+#chain-queue .cq-acts{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+#chain-queue .cq-acts button{margin:0;padding:2px 8px}
+#chain-queue select,#chain-queue input[type=text]{background:#0F0F0F;color:#DCDCDC;border:1px solid #3D3D3D;border-radius:4px;padding:3px 6px;max-width:180px}
+#chain-queue button.cq-armed{background:#5F4B1F;border-color:#C9A84C;color:#F2D98A}
+#chain-queue .cq-plus{cursor:pointer;justify-content:center}
+#chain-queue .cq-plus:hover{border-color:#C9A84C !important;color:#E8C96A !important}
+#chain-queue .cq-full{justify-content:center;font-size:12px}
+#chain-queue .cq-admin{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+#chain-queue .cq-admin button{margin:0}
+#chain-queue .cq-flash{color:#E8C96A;font-size:12px;margin-top:6px}
+#chain-queue .cq-meta{margin-top:10px}
+#chain-queue .cq-settings{margin-top:8px;padding-top:8px;border-top:1px solid #2A2A2A}
 #chain-queue .cq-foot{margin-top:10px;padding-top:6px;border-top:1px solid #242424;color:#6F6F6F;font-size:11px}
 #chain-queue .cq-foot a{color:#A08F5A;text-decoration:none}
 #chain-queue .cq-foot a:hover{color:#C9A84C;text-decoration:underline}
@@ -761,6 +792,7 @@
       if (!this.root) {
         if (!document.getElementById("chain-queue-css")) document.head.append(h("style", { id: "chain-queue-css" }, css));
         this.root = h("div", { id: "chain-queue" });
+        this.root.addEventListener("focusout", () => setTimeout(() => this.pendingRender && this.render(), 0));
         this.render();
       }
       if (this.root.nextElementSibling !== anchor) anchor.parentNode.insertBefore(this.root, anchor);
@@ -773,8 +805,21 @@
       this.render();
     },
 
+    // Wait while someone picks in a dropdown, types, or drags a card: a live update must not
+    // wipe what they are doing. The panel redraws as soon as they finish.
+    busy() {
+      if (this.dragging) return true;
+      const a = document.activeElement;
+      return !!(this.root && a && this.root.contains(a) && /^(SELECT|INPUT|TEXTAREA)$/.test(a.tagName));
+    },
+
     render() {
       if (!this.root) return;
+      if (this.busy()) {
+        this.pendingRender = true;
+        return;
+      }
+      this.pendingRender = false;
       const collapsed = store.get("collapsed", false);
       const head = h(
         "div",
@@ -837,29 +882,39 @@
       ];
     },
 
-    // Step 2 status view. Step 4 replaces this with the queue cards.
+    // ---------- Step 4: the queue panel ----------
     live() {
       const st = lastState;
       const s = store.get("session", {});
       const you = (st && st.you) || {};
-      const roleName = { leader: "Leader", watcher: "Chain watcher", member: "Member" }[you.role] || "Member";
-      const out = [
-        h("div", {}, "Connected as ", h("b", {}, you.name || s.name || "?"), " (" + roleName + ")"),
+      const admin = you.role === "leader" || you.role === "watcher";
+      const out = [];
+      if (st) {
+        out.push(this.chainBar(st));
+        out.push(this.cards(st, you, admin));
+        if (admin) out.push(this.adminBar());
+      }
+      if (this.flashMsg) out.push(h("div", { class: "cq-flash" }, this.flashMsg));
+      out.push(
         h(
           "div",
-          { class: "cq-muted" },
-          st && st.chain && st.chain.count != null ? "Chain " + st.chain.count + ". " : "Waiting for chain data. ",
-          (st ? st.queued : 0) + " in queue. Link: " + (link.mode === "stream" ? "live stream" : "long-poll") + ". v" + VERSION
-        ),
-        h("div", { class: "cq-muted", id: "cq-reading" }, readingLine()),
-      ];
+          { class: "cq-meta" },
+          h("div", {}, "Connected as ", h("b", {}, you.name || s.name || "?"), " (" + (ROLE_NAMES[you.role] || "Member") + ")"),
+          h(
+            "div",
+            { class: "cq-muted" },
+            (st ? st.queued : 0) + " in queue. Link: " + (link.mode === "stream" ? "live stream" : "long-poll") + ". v" + VERSION
+          ),
+          h("div", { class: "cq-muted", id: "cq-reading" }, readingLine())
+        )
+      );
       if (st && st.settings) {
         const toggle = () => {
           this.showSettings = !this.showSettings;
           this.settingsEl = null;
           this.render();
         };
-        out.push(h("button", { onclick: toggle }, "Settings"));
+        out.push(h("button", { onclick: toggle }, this.showSettings ? "Close Settings" : "Settings"));
         // Built once when opened, then kept as is: live updates must not wipe what the leader is typing.
         if (this.showSettings) {
           if (!this.settingsEl) this.settingsEl = this.settings(st.settings);
@@ -872,7 +927,175 @@
       return out;
     },
 
-    // Leader and Co-leader only: who gets Chain watcher powers.
+    // Chain count, live timer and next bonus.
+    chainBar(st) {
+      const c = st.chain || {};
+      const bits = [h("span", {}, "Chain ", h("b", {}, c.count != null ? String(c.count) : "?"))];
+      if (c.timer != null) bits.push(h("span", {}, h("span", { class: "cq-timer", "data-base": c.timer }, fmt(c.timer)), " left"));
+      if (c.nextBonus) {
+        bits.push(
+          h("span", { class: "cq-muted" }, "Next bonus " + c.nextBonus + ": " + (c.claimer ? "claimed by " + c.claimer : "unclaimed"))
+        );
+      }
+      return h("div", { class: "cq-bar" }, bits);
+    },
+
+    cards(st, you, admin) {
+      const list = h("div", { class: "cq-cards" });
+      const regular = st.slots.filter((c) => c.id && !c.pinned);
+      st.slots.forEach((card, i) => list.append(this.card(card, i, you, admin, regular)));
+      if (st.full) {
+        list.append(
+          h(
+            "div",
+            { class: "cq-card cq-full", style: styleCss(["queueFull"]) },
+            "Queue full. No time estimates past 10: watch the timer. You can still take a spot."
+          )
+        );
+      }
+      // + slot: always there, nobody is ever blocked.
+      list.append(
+        h(
+          "div",
+          { class: "cq-card cq-plus", style: styleCss(["plus"]), onclick: () => act({ type: "join" }) },
+          "+ Take a spot (Outside target)"
+        )
+      );
+      return list;
+    },
+
+    card(card, i, you, admin, regular) {
+      const f = new Set(card.flags || []);
+      const mine = !!card.owner && card.owner === you.name;
+      const order = ["normal", "empty", "bonus", "autoSwitched", "taken", "lost", "afk", "outsideNeeded"];
+      const el = h("div", { class: "cq-card", style: styleCss(order.filter((k) => k === "normal" || f.has(k))) });
+      el.append(h("div", { class: "cq-n" }, "#" + card.n));
+
+      const who = h("div", { class: "cq-who" });
+      if (!card.id) {
+        who.append(f.has("outsideNeeded") ? h("b", {}, "Outside hit needed: anyone can take it") : "Open slot");
+      } else {
+        who.append(h("span", { class: mine ? "cq-owner cq-mine" : "cq-owner" }, card.owner + (mine ? " (you)" : "")));
+        let target;
+        if (card.target === "outside") target = "Outside";
+        else if (card.target && card.target.name) {
+          target = h(
+            "a",
+            { href: "https://www.torn.com/profiles.php?XID=" + card.target.id, target: "_blank", rel: "noopener" },
+            card.target.name
+          );
+        } else target = "no target";
+        who.append(h("span", { class: "cq-tgt" }, " on ", target));
+        if (f.has("outsideNeeded")) who.append(badge("Outside hit needed", true));
+      }
+      if (f.has("bonus")) who.append(badge("Bonus", true));
+      if (f.has("autoSwitched")) who.append(badge(styleBadge("autoSwitched") || "switched"));
+      if (f.has("grace")) who.append(badge("re-call within " + Math.ceil((card.graceMs || 0) / 1000) + " s"));
+      if (f.has("taken")) who.append(badge("taken by " + card.takenBy));
+      if (f.has("lost")) who.append(badge("Lost vs " + card.lostVs));
+      if (f.has("afk")) who.append(badge(styleBadge("afk") || "AFK"));
+      el.append(who);
+
+      if (card.eta != null) el.append(h("span", { class: "cq-eta", "data-base": card.eta, "data-prefix": "~" }, "~" + fmt(card.eta)));
+
+      const acts = h("div", { class: "cq-acts" });
+      if (card.id) {
+        const ri = regular.findIndex((c) => c.id === card.id);
+        if (admin) {
+          acts.append(this.targetPicker(card));
+          if (ri > 0) acts.append(h("button", { title: "Move up", onclick: () => reorder(card.id, ri - 1) }, "▲"));
+          if (ri >= 0 && ri < regular.length - 1) acts.append(h("button", { title: "Move down", onclick: () => reorder(card.id, ri + 1) }, "▼"));
+        } else if (mine && card.target !== "outside") {
+          acts.append(h("button", { onclick: () => act({ type: "setTarget", slotId: card.id, target: "outside" }) }, "Outside"));
+        }
+        if (admin || mine) acts.append(twoTap("✕", "Remove?", () => act({ type: "leave", slotId: card.id })));
+        // Drag to reorder (desktop). Torn PDA uses the arrows.
+        if (admin && ri >= 0) {
+          el.setAttribute("draggable", "true");
+          el.addEventListener("dragstart", (e) => {
+            this.dragging = card.id;
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", card.id);
+          });
+          el.addEventListener("dragend", () => {
+            this.dragging = null;
+            if (this.pendingRender) this.render();
+          });
+          el.addEventListener("dragover", (e) => {
+            if (!this.dragging || this.dragging === card.id) return;
+            e.preventDefault();
+            el.classList.add("cq-over");
+          });
+          el.addEventListener("dragleave", () => el.classList.remove("cq-over"));
+          el.addEventListener("drop", (e) => {
+            e.preventDefault();
+            el.classList.remove("cq-over");
+            const id = this.dragging;
+            this.dragging = null;
+            if (id && id !== card.id) reorder(id, ri);
+          });
+        }
+      }
+      el.append(acts);
+      return el;
+    },
+
+    // Leader and Chain watchers: any card's target, from the enemy list or Outside.
+    targetPicker(card) {
+      const st = lastState || {};
+      const sel = h("select", { title: "Target" });
+      const cur = card.target === "outside" ? "outside" : card.target && card.target.id ? String(card.target.id) : "";
+      if (!cur) sel.append(h("option", { value: "" }, "no target"));
+      sel.append(h("option", { value: "outside" }, "Outside"));
+      const enemies = st.enemies || [];
+      if (card.target && card.target.id && !enemies.some((e) => e.id === card.target.id)) {
+        sel.append(h("option", { value: String(card.target.id) }, card.target.name));
+      }
+      for (const e of enemies) sel.append(h("option", { value: String(e.id) }, e.name + (e.ok ? "" : " (" + e.status + ")")));
+      sel.value = cur;
+      sel.addEventListener("change", () => {
+        const v = sel.value;
+        if (!v) return;
+        let target = "outside";
+        if (v !== "outside") {
+          const e = enemies.find((x) => String(x.id) === v) || (card.target && String(card.target.id) === v ? card.target : null);
+          if (!e) return;
+          target = { id: Number(e.id), name: e.name };
+        }
+        sel.blur();
+        act({ type: "setTarget", slotId: card.id, target });
+      });
+      return sel;
+    },
+
+    // Leader and Chain watchers: add a player, clear the queue.
+    adminBar() {
+      const known = new Set(store.get("members", []));
+      const st = lastState || {};
+      if (st.settings) for (const n of st.settings.names) known.add(n);
+      const listId = "cq-member-list";
+      const input = h("input", { type: "text", placeholder: "Player name", list: listId, size: "14" });
+      const add = () => {
+        const owner = input.value.trim();
+        if (!owner) return;
+        input.value = "";
+        input.blur();
+        act({ type: "admin", action: "add", owner });
+      };
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") add();
+      });
+      return h(
+        "div",
+        { class: "cq-admin" },
+        h("datalist", { id: listId }, [...known].sort().map((n) => h("option", { value: n }))),
+        input,
+        h("button", { onclick: add }, "Add to queue"),
+        twoTap("Clear queue", "Clear all cards?", () => act({ type: "admin", action: "clear" }))
+      );
+    },
+
+    // Leader, Co-leader and Full control: who gets which powers.
     settings(set) {
       const granted = new Set(set.grants.positions);
       // Leader and Co-leader already have full control: no need to offer them.
@@ -883,8 +1106,11 @@
         box.checked = granted.has(p);
         return h("label", {}, box, " " + p);
       });
-      const names = h("textarea", { placeholder: "Player names, separated by commas" });
+      const names = h("textarea", { class: "cq-names", placeholder: "Player names, separated by commas" });
       names.value = set.grants.names.join(", ");
+      const leaders = h("textarea", { class: "cq-leaders", placeholder: "Player names, separated by commas" });
+      leaders.value = (set.grants.leaders || []).join(", ");
+      const split = (el) => el.value.split(",").map((x) => x.trim()).filter(Boolean);
       const status = h("div", { class: "cq-muted" });
       const save = async () => {
         status.textContent = "Saving...";
@@ -892,16 +1118,20 @@
           type: "settings",
           grants: {
             positions: boxes.map((l) => l.querySelector("input")).filter((b) => b.checked).map((b) => b.value),
-            names: names.value.split(",").map((x) => x.trim()).filter(Boolean),
+            names: split(names),
+            leaders: split(leaders),
           },
         });
         status.textContent = r.ok ? "Saved." : "Not saved (" + r.error + ").";
       };
       return h(
         "div",
-        { style: "margin-top:8px;padding-top:8px;border-top:1px solid #444" },
-        h("b", {}, "Chain watchers"),
-        h("div", { class: "cq-muted" }, "By position (positions of members who logged in to Chain Queue):"),
+        { class: "cq-settings" },
+        h("b", {}, "Full control"),
+        h("div", { class: "cq-muted" }, "Same powers as Leader, Settings included. By name:"),
+        leaders,
+        h("b", { style: "display:block;margin-top:10px" }, "Chain watchers"),
+        h("div", { class: "cq-muted" }, "Can reorder, add, remove and change any card. By position (positions of members who logged in to Chain Queue):"),
         boxes.length ? boxes : h("div", { class: "cq-muted" }, "No positions yet."),
         h("div", { class: "cq-muted", style: "margin-top:6px" }, "By name:"),
         names,
@@ -909,7 +1139,101 @@
         status
       );
     },
+
+    flash(msg) {
+      this.flashMsg = msg;
+      clearTimeout(this.flashTimer);
+      this.flashTimer = setTimeout(() => {
+        this.flashMsg = null;
+        this.render();
+      }, 4000);
+      this.render();
+    },
   };
+
+  // ---------- panel helpers ----------
+  const ROLE_NAMES = { leader: "Full control", watcher: "Chain watcher", member: "Member" };
+
+  function fmt(sec) {
+    const t = Math.max(0, Math.round(sec));
+    return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0");
+  }
+
+  // Card look from the worker config (colors of The Great Stag palette).
+  const CSS_KEYS = { background: "background", border: "border", color: "color", outline: "outline", opacity: "opacity" };
+  function styleCss(keys) {
+    const styles = config.styles || {};
+    const out = {};
+    for (const k of keys) for (const [p, v] of Object.entries(styles[k] || {})) if (CSS_KEYS[p]) out[CSS_KEYS[p]] = v;
+    return Object.entries(out)
+      .map(([p, v]) => p + ":" + String(v).replace(/[;{}<>]/g, ""))
+      .join(";");
+  }
+  function styleBadge(key) {
+    const s = (config.styles || {})[key];
+    return s && typeof s.badge === "string" ? s.badge : null;
+  }
+
+  function badge(text, gold) {
+    return h("span", { class: gold ? "cq-badge cq-gold" : "cq-badge" }, text);
+  }
+
+  // A button that needs a second tap within 3 s (no browser dialogs).
+  function twoTap(label, sure, action) {
+    const b = h("button", { class: "cq-x" }, label);
+    let armed = false;
+    let timer = null;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!armed) {
+        armed = true;
+        b.textContent = sure;
+        b.classList.add("cq-armed");
+        timer = setTimeout(() => {
+          armed = false;
+          b.textContent = label;
+          b.classList.remove("cq-armed");
+        }, 3000);
+        return;
+      }
+      clearTimeout(timer);
+      action();
+    });
+    return b;
+  }
+
+  const ACT_ERRORS = {
+    forbidden: "Not allowed.",
+    no_slot: "That card is gone (the hit already landed?).",
+    bad_reorder: "Cannot move that card.",
+    bad_add: "Unknown player name.",
+    unauthorized: "Session expired, reconnecting...",
+    network: "No connection to Chain Queue. Try again.",
+  };
+
+  // Every queue change goes to the worker. The worker decides and sends the new state to everyone.
+  async function act(msg) {
+    let r;
+    try {
+      r = await send(msg);
+    } catch {
+      r = { ok: false, error: "network" };
+    }
+    if (!r.ok) ui.flash(ACT_ERRORS[r.error] || "Not saved (" + r.error + ").");
+  }
+
+  function reorder(slotId, toIndex) {
+    act({ type: "admin", action: "reorder", slotId, toIndex });
+  }
+
+  // Timer and time estimates count down locally between updates (no extra requests).
+  setInterval(() => {
+    if (!ui.root || !stateAt) return;
+    const gone = (Date.now() - stateAt) / 1000;
+    for (const el of ui.root.querySelectorAll("[data-base]")) {
+      el.textContent = (el.getAttribute("data-prefix") || "") + fmt(Number(el.getAttribute("data-base")) - gone);
+    }
+  }, 1000);
 
   function accept() {
     store.set("consent", "accepted");
@@ -964,7 +1288,11 @@
   // Nothing is sent anywhere until the member clicks Accept.
   // Watches added/removed nodes, text changes (timer, count) and the attributes CAT changes in place
   // (call state on the Call buttons, status classes on enemy rows).
-  new MutationObserver(tick).observe(document.body, {
+  // Changes inside our own panel (countdown, redraws) are ignored.
+  new MutationObserver((muts) => {
+    if (ui.root && muts.every((m) => ui.root.contains(m.target))) return;
+    tick();
+  }).observe(document.body, {
     childList: true,
     subtree: true,
     characterData: true,

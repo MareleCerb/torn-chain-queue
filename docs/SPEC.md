@@ -26,8 +26,9 @@ CAT allows only one active call per member, so Call gives at most one spot. Extr
 
 - First come, first served. No cap, nobody is ever blocked.
 - Leader and Co-leader: full control, and the only ones who open Settings.
+- Full control by name: Leader/Co-leader (and anyone with Full control) can give any player the same powers as a Leader, Settings included. Hashul has it by default in Ethereal Blade, as if a leader had added him, so a leader can remove him.
 - Chain watchers: same queue powers (reorder, add, remove, change any card's target via dropdown of enemy members + Outside).
-- Settings: Leader/Co-leader grant Chain watcher by position group (current positions: Leadership, Blade master, Chain command) or by individual player.
+- Settings: Leader/Co-leader grant Chain watcher by position group (current positions: Leadership, Blade master, Chain command) or by individual player, and Full control by individual player.
 
 ## Timing per slot
 
@@ -57,6 +58,12 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 - Fewer than 10 queued: show `min(max(queued + 2, 5), 10)` cards, the rest as empty slots.
 - 10 or more queued: show every card + a "Queue full" card. Past 10, no per-slot time estimates, just watch the timer.
 - The + button stays visible when the queue is full. Nobody is ever blocked.
+- Top line: chain count, timer (counts down locally between updates), next bonus and its claimer.
+- Each card: chain number, owner (yours in gold, "(you)"), target (profile link) or Outside, badges, time estimate.
+- Members: on their own cards, "Outside" (when on an enemy) and remove. Nothing on other cards.
+- Leader, Full control and Chain watchers: on every card, a target dropdown (Outside + enemies, unavailable ones marked), up/down arrows, remove. Drag and drop on desktop. "Add to queue" by player name, "Clear queue".
+- Remove and Clear need a second tap within 3 s (no browser pop-ups).
+- The panel waits to redraw while someone uses a dropdown, types, or drags, then redraws right after.
 
 ## Owner decisions (2026-12-05, do not ask again)
 
@@ -74,6 +81,7 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Torn PDA wait | Long-poll waits 50 s per request (`pollWaitSeconds` in config if it ever needs lowering) |
 | Before Accept | The script sends nothing at all. "Not now" leaves a one-line "Chain Queue is off" with a Turn on button |
 | Chain view | The panel shows on the chain view too, above "Recent attacks" |
+| Full control | Leaders can give Leader powers (Settings included) to players by name. Hashul [4514625] is in that list by default in faction 50424 (`defaultFullControl` in config), until a leader saves Settings without him |
 | Danger colors | "Lost vs target" and the chain-at-risk flash stay red, the only color outside The Great Stag palette |
 
 ## Card styles
@@ -179,15 +187,16 @@ Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarge
 | --- | --- |
 | `calls` | `calls: [{ callId, caller, targetId, targetName }]` (every call on the page) |
 | `chain` | `count, timer` (seconds), `nextBonus, claimer` |
-| `targets` | `targets: [{ id, status }]` |
+| `targets` | `targets: [{ id, status, name }]` (name optional, used for the leaders' target dropdown) |
 | `hit` | `n` (chain number or null), `hitter, target, result` (`"hit"` or `"lost"`) |
 | `join` | none (Outside by default) |
 | `setTarget` | `slotId, target` (`"outside"` or `{ id, name }`) |
 | `leave` | `slotId` (own card, or any card for admins) |
 | `admin` | `action`: `reorder` (slotId, toIndex), `add` (owner, target), `remove` (slotId), `setTarget`, `clear` |
-| `settings` | `grants: { positions: [...], names: [...] }`. Leader/Co-leader only. Kept between wars |
+| `settings` | `grants: { positions: [...], names: [...], leaders: [...] }` (`leaders` = Full control by name). Leader/Co-leader/Full control only. Kept between wars |
 
 Leaders also receive `settings: { grants, positions, names }` in every state (positions and names of members logged in to Chain Queue), for the Settings screen.
+Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (available first) for the target dropdown.
 
 CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Listed in config as `catKeyStorage`.
 Worker to script: `config` (selectors, timings, slot rules, colors, flags), `state` (full queue), `error`.
@@ -209,4 +218,4 @@ Example state:
 }
 ```
 
-Card flags: `bonus`, `autoSwitched`, `taken` (+ `takenBy`), `lost` (+ `lostVs`), `afk`, `grace` (+ `graceMs`), `empty`, `outsideNeeded`. Cards carry `eta` (seconds) when fewer than 10 are queued. Roles: `leader` (Leader, Co-leader), `watcher`, `member`.
+Cards carry `pinned: true` when they are a claimed bonus slot (fixed chain number, cannot be moved). Card flags: `bonus`, `autoSwitched`, `taken` (+ `takenBy`), `lost` (+ `lostVs`), `afk`, `grace` (+ `graceMs`), `empty`, `outsideNeeded`. Cards carry `eta` (seconds) when fewer than 10 are queued. Roles: `leader` (Leader, Co-leader, Full control), `watcher`, `member`. The panel shows `leader` as "Full control".

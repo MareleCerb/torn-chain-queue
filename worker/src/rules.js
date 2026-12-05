@@ -44,15 +44,26 @@ export function isAdmin(role) {
 }
 
 // Role of a player inside their faction.
-// leader: Leader and Co-leader (full control + Settings).
+// leader: Leader and Co-leader, plus players given Full control by name (full control + Settings).
 // watcher: Chain watcher, granted by position group or by name.
 // member: everyone else.
 export function roleFor(player, grants, config) {
   const pos = player && player.position;
+  const name = player && player.name;
   if (config.roles.fullControl.includes(pos)) return "leader";
-  const g = grants || { positions: [], names: [] };
-  if (g.positions.includes(pos) || g.names.includes(player && player.name)) return "watcher";
+  const g = grants || { positions: [], names: [], leaders: [] };
+  if ((g.leaders || []).includes(name)) return "leader";
+  if (g.positions.includes(pos) || g.names.includes(name)) return "watcher";
   return "member";
+}
+
+// Grants of a faction, with the default Full control list if Settings never set one.
+// Once a leader saves Settings, their list is used as is (they can remove the defaults).
+export function withDefaults(grants, factionId, config) {
+  const g = grants || { positions: [], names: [] };
+  if (Array.isArray(g.leaders)) return g;
+  const defaults = (config.defaultFullControl && config.defaultFullControl[factionId]) || [];
+  return { ...g, leaders: [...defaults] };
 }
 
 // Chain timer in seconds right now, from the last report. Never below 0.
@@ -88,6 +99,7 @@ export function initialState() {
     slots: [],
     calls: {},
     targets: {},
+    enemyNames: {},
     pending: [],
     hits: [],
     alert: null,
@@ -253,6 +265,11 @@ function applyTargets(state, ev) {
     const id = cleanId(t.id);
     const status = typeof t.status === "string" ? t.status.slice(0, 24) : null;
     if (id && status) state.targets[id] = status;
+    const name = cleanName(t.name);
+    if (id && name) {
+      if (!state.enemyNames) state.enemyNames = {};
+      state.enemyNames[id] = name;
+    }
   }
   return null;
 }
@@ -307,7 +324,11 @@ export function cleanGrants(g) {
   const list = (v, max, clean) =>
     Array.isArray(v) ? [...new Set(v.map(clean).filter(Boolean))].slice(0, max) : [];
   const pos = (v) => (typeof v === "string" && /^[\w .'&-]{1,40}$/.test(v.trim()) ? v.trim() : null);
-  return { positions: list(g.positions, 30, pos), names: list(g.names, 100, cleanName) };
+  return {
+    positions: list(g.positions, 30, pos),
+    names: list(g.names, 100, cleanName),
+    leaders: list(g.leaders, 50, cleanName),
+  };
 }
 
 // Change a card's target.
@@ -358,9 +379,12 @@ function applyAdmin(state, ev, player) {
     case "setTarget":
       return applySetTarget(state, ev, player);
     case "clear": {
+      // Wipes the queue and hits. Enemy statuses and names are page facts: they stay.
       const fresh = initialState();
       fresh.version = state.version;
       fresh.seq = state.seq;
+      fresh.targets = state.targets;
+      fresh.enemyNames = state.enemyNames || {};
       Object.assign(state, fresh);
       return null;
     }
@@ -591,6 +615,7 @@ export function view(state, me, now, config) {
         owner: slot.owner,
         target: slot.target,
         flags,
+        pinned: slot.bonusN != null,
         missed: slot.missed,
         takenBy: slot.takenBy,
         lostVs: slot.lostVs,
@@ -623,5 +648,17 @@ export function view(state, me, now, config) {
     slots: cards,
     bonus: bonus ? { n: bonus.bonusN, owner: bonus.owner } : null,
     you: me ? { name: me.name, role: me.role } : null,
+    // Leader and Chain watchers pick a card's target from this list (plus Outside).
+    enemies: me && isAdmin(me.role) ? enemyList(state, config) : undefined,
   };
+}
+
+function enemyList(state, config) {
+  const names = state.enemyNames || {};
+  return Object.keys(names)
+    .map((id) => {
+      const status = state.targets[id] || null;
+      return { id: Number(id), name: names[id], status, ok: status == null || config.availableStatuses.includes(status) };
+    })
+    .sort((a, b) => (a.ok === b.ok ? a.name.localeCompare(b.name) : a.ok ? -1 : 1));
 }

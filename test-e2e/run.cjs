@@ -96,7 +96,7 @@ async function api(path, token, body) {
   out("--- 2. Accept: login with CAT key, live stream");
   await p.click("text=Accept");
   t = await waitText(p, /Connected as/);
-  check(/Connected as Boss \(Leader\)/.test(t) && /live stream/.test(t), "logged in as Boss (Leader) over live stream");
+  check(/Connected as Boss \(Full control\)/.test(t) && /live stream/.test(t), "logged in as Boss (Leader: Full control) over live stream");
   check(await p.evaluate(() => !JSON.stringify(window.GM_getValue("cq_session", {})).includes("AAAA")), "API key not stored by Chain Queue");
 
   out("--- 3. live update from another member");
@@ -110,8 +110,11 @@ async function api(path, token, body) {
   await p.click("text=Settings");
   t = await waitText(p, /Chain watchers/);
   check(!/\bLeader\b\n/.test(t.split("Chain watchers")[1]) && /Member/.test(t), "Settings lists member positions, not Leader");
+  check(await p.evaluate(() => document.querySelector("#chain-queue textarea.cq-leaders").value === "Hashul"), "Full control list starts with Hashul (default)");
+  const hashulEB = await api("/login", null, { key: "EEEEEEEEEEEEEEEE" });
+  check(hashulEB.role === "leader", "Hashul (position Member) has Full control by default");
   await p.check("input[value='Member']");
-  await p.fill("#chain-queue textarea", "Hashul, Sk8trix");
+  await p.fill("#chain-queue textarea.cq-names", "Hashul, Sk8trix");
   await p.click("#chain-queue button.cq-main");
   t = await waitText(p, /Saved\./);
   check(/Saved\./.test(t), "grants saved");
@@ -121,6 +124,12 @@ async function api(path, token, body) {
   check(!kv.settings, "non-leaders do not get the Settings data");
   const forbidden = await api("/send", kiwi.token, { type: "settings", grants: { positions: [], names: [] } });
   check(forbidden.error === "forbidden", "a Chain watcher cannot change Settings");
+  check((await api("/poll", hashulEB.token)).you.role === "leader", "Hashul still has Full control after the leader saved");
+  check(!!(await api("/poll", hashulEB.token)).settings, "Hashul gets the Settings data");
+  const boss = await api("/login", null, { key: "AAAAAAAAAAAAAAAA" });
+  await api("/send", boss.token, { type: "settings", grants: { positions: ["Member"], names: ["Sk8trix"], leaders: [] } });
+  // Hashul's position (Member) is a Chain watcher group here, so he drops to watcher, not leader.
+  check((await api("/poll", hashulEB.token)).you.role === "watcher", "the leader can remove Hashul from Full control");
 
   out("--- 5. Torn PDA: long-poll");
   const pda = await newPage(browser, { catKey: "BBBBBBBBBBBBBBBB", pda: true });
@@ -239,6 +248,96 @@ async function api(path, token, body) {
   check(JSON.stringify(nums) === "[215,217]", "recent numbered hits by our faction sent, enemy row and old rows skipped (" + nums + ")");
   const lostHits = cvHits.filter((m) => m.result === "lost").map((m) => m.hitter).sort();
   check(JSON.stringify(lostHits) === '["Grimmire","NATENIGHTMARE"]', "failed attacks from the last 90 s sent as lost (" + lostHits + ")");
+
+  out("--- 10. queue panel: cards and controls (saved player list page)");
+  const cards = await newPage(browser, { catKey: "FFFFFFFFFFFFFFFF", html: FIX("war-rank.html") });
+  // Torn's timer counts down every second.
+  await cards.evaluate(() => {
+    const el = document.querySelector(".chain-box-timeleft");
+    let left = 275;
+    setInterval(() => { left -= 1; el.textContent = "0" + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"); }, 1000);
+  });
+  await cards.click("text=Accept");
+  t = await waitText(cards, /5 in queue/);
+  const cardTexts = () => cards.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-card")].map((c) => c.innerText.replace(/\s+/g, " ").trim()));
+  let ct = await cardTexts();
+  check(ct.length === 8 && /Take a spot/.test(ct[7]), "5 queued: 7 cards (5 filled, 2 open) plus the + slot (" + ct.length + ")");
+  check(/^#399 /.test(ct[0]) && ct.filter((x) => /Open slot/.test(x)).length === 2, "cards numbered from the next chain hit, open slots after");
+  check(ct.some((x) => /Hashul on TouchIfYouCan/.test(x)), "a CAT call shows as owner on target");
+  check(/Chain 398/.test(t) && /left/.test(t), "chain bar with count and timer");
+  const tA = await cards.locator(".cq-timer").innerText();
+  await cards.waitForTimeout(2100);
+  const tB = await cards.locator(".cq-timer").innerText();
+  check(tA !== tB, "timer counts down on its own (" + tA + " to " + tB + ")");
+  await cards.locator("#chain-queue").screenshot({ path: "/tmp/cq-4-cards.png" });
+
+  const opts = await cards.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-card select")[0].options].map((o) => o.textContent));
+  check(opts[0] === "Outside" && opts.length === 21 && opts.includes("LockeCole") && opts.some((o) => /\(Hospital\)/.test(o)), "leader dropdown: Outside + 20 enemies, unavailable ones marked");
+  const firstOwner = (ct[0].match(/^#\d+ (\S+)/) || [])[1];
+  const lockeId = await cards.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-card select")[0].options].find((o) => o.textContent === "LockeCole").value);
+  await cards.locator("#chain-queue .cq-card select").first().selectOption(lockeId);
+  await cards.waitForTimeout(800);
+  ct = await cardTexts();
+  check(new RegExp(firstOwner + " on LockeCole").test(ct[0]), "leader changes a card's target with the dropdown");
+
+  await cards.locator("#chain-queue .cq-card").first().locator("button[title='Move down']").click();
+  await cards.waitForTimeout(800);
+  ct = await cardTexts();
+  check(new RegExp("^#400 " + firstOwner).test(ct[1]), "Move down swaps the first two cards");
+
+  await cards.click("text=Take a spot");
+  await cards.waitForTimeout(800);
+  ct = await cardTexts();
+  check(ct.some((x) => /Cardy \(you\) on Outside/.test(x)), "+ adds your own card with Outside");
+
+  await cards.fill("#chain-queue .cq-admin input", "Mate");
+  await cards.click("text=Add to queue");
+  await cards.waitForTimeout(800);
+  ct = await cardTexts();
+  check(ct.some((x) => /Mate on Outside/.test(x)), "leader adds a player by name");
+
+  const mine = cards.locator("#chain-queue .cq-card", { hasText: "Cardy (you)" });
+  await mine.locator("button.cq-x").click();
+  check(/Remove\?/.test(await mine.locator("button.cq-x").innerText()), "remove asks for a second tap");
+  await mine.locator("button.cq-x").click();
+  await cards.waitForTimeout(800);
+  ct = await cardTexts();
+  check(!ct.some((x) => /Cardy/.test(x)), "second tap removes the card");
+
+  // Drag and drop (desktop): last filled card onto the first one.
+  const filled = cards.locator("#chain-queue .cq-card[draggable=true]");
+  const lastOwner = ((await filled.last().innerText()).match(/#\d+\s+(\S+)/) || [])[1];
+  await filled.last().dragTo(filled.first());
+  await cards.waitForTimeout(800);
+  ct = await cardTexts();
+  check(new RegExp("^#399 " + lastOwner).test(ct[0]), "drag a card to the top (" + lastOwner + ")");
+
+  // A live update must not close a dropdown someone is using.
+  const mateApi = await api("/login", null, { key: "GGGGGGGGGGGGGGGG" });
+  await cards.locator("#chain-queue .cq-card select").first().focus();
+  const marker = await cards.evaluate(() => { const s = document.querySelector("#chain-queue .cq-card select"); s.dataset.mark = "1"; return true; });
+  await api("/send", mateApi.token, { type: "join" });
+  await cards.waitForTimeout(800);
+  check(await cards.evaluate(() => document.querySelector("#chain-queue .cq-card select").dataset.mark === "1"), "panel waits while a dropdown is open");
+  await cards.evaluate(() => document.activeElement.blur());
+  await cards.waitForTimeout(500);
+  check(!(await cards.evaluate(() => document.querySelector("#chain-queue .cq-card select").dataset.mark)), "and redraws right after");
+
+  out("--- 11. member view, queue full");
+  const mate = await newPage(browser, { catKey: "GGGGGGGGGGGGGGGG" });
+  await mate.click("text=Accept");
+  await waitText(mate, /Connected as Mate \(Member\)/);
+  const mc = mate.locator("#chain-queue .cq-card", { hasText: "Mate (you)" }).first();
+  check((await mate.locator("#chain-queue select").count()) === 0, "members get no target dropdown");
+  check((await mc.locator("button.cq-x").count()) === 1, "a member can remove their own card");
+  const other = mate.locator("#chain-queue .cq-card", { hasText: "TouchIfYouCan" });
+  check((await other.locator("button").count()) === 0, "no buttons on other members' cards");
+  const sel1 = await cards.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-card select")].length);
+  for (let i = 0; i < 5; i++) await api("/send", mateApi.token, { type: "join" });
+  t = await waitText(mate, /Queue full/);
+  check(/Queue full/.test(t) && /Take a spot/.test(t), "10 or more: Queue full card, + still there");
+  check((await mate.locator("#chain-queue .cq-eta").count()) === 0, "no time estimates when full");
+  await mate.locator("#chain-queue").screenshot({ path: "/tmp/cq-5-member.png" });
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");
