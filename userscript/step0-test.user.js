@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue - Step 0 connection test
 // @namespace    chain-queue
-// @version      0.0.3
+// @version      0.0.4
 // @description  Tests which ways a userscript on torn.com can reach the Chain Queue worker. Makes zero requests to torn.com.
 // @match        https://www.torn.com/factions.php*
 // @grant        GM_xmlhttpRequest
@@ -14,13 +14,16 @@
 (function () {
   "use strict";
 
-  // 1) Put your worker URL here (no trailing slash)
-  const WORKER = "https://YOUR-WORKER-NAME.YOUR-SUBDOMAIN.workers.dev";
+  // Worker address. Normalized so a missing https:// or a trailing slash
+  // can never turn it into a relative URL (which would hit torn.com instead).
+  const WORKER_RAW = "https://torn-chain-queue.marelecerb.workers.dev";
+  const WORKER = ("https://" + WORKER_RAW.trim().replace(/^https?:\/\//, "")).replace(/\/+$/, "");
+  if (!/^https:\/\/[a-z0-9.-]+\.workers\.dev$/i.test(WORKER)) {
+    console.warn("[ChainQueue step0] invalid worker URL, stopping:", WORKER);
+    return;
+  }
 
   const results = {};
-  if (WORKER.includes("YOUR-WORKER-NAME")) {
-    alert("Chain Queue step 0: paste your worker URL into the WORKER line first.");
-  }
   const box = document.createElement("div");
   box.id = "chain-queue-step0";
   box.style.cssText =
