@@ -23,21 +23,21 @@ Conclusions:
 - Never use short polling (every 2 s): 20 members would burn the Cloudflare free plan (100,000 requests/day for Workers, 100,000/day for Durable Objects) in under 3 hours.
 - Build a transport layer with one interface (`connect`, `send`, `onState`) and two implementations (stream, long-poll), chosen by a capability check at startup.
 
-## Step 1: worker core (NEXT)
+## Step 1: worker core (DONE 2026-12-05)
 
-- [ ] Router: `/login`, `/stream`, `/poll`, `/send`, `/config`. CORS for `https://www.torn.com`.
-- [ ] War room: one SQLite-backed Durable Object per war (free plan only allows SQLite-backed DOs). Holds queue, merges reports, broadcasts state to open streams, answers long-polls when state changes.
-- [ ] Rules module: pure functions, unit tested (vitest). Join via call, + join, un-call 5 s grace, outside toggle, steal (owner stays first, thief keeps own spots), loss, AFK after 2 missed turns, auto-switch to Outside on hosp/travel, bonus slot assignment from CAT claim, slot display math, alert phases (1:10, 0:30).
-- [ ] Config module: selectors, timings, slot rules, colors, flags served as JSON.
-- [ ] Wrangler: add the Durable Object binding + `new_sqlite_classes` migration.
-- [ ] Temporary dev auth (static test token) until Step 2.
+- [x] Router (`worker/src/index.js`): `/ping`, `/config`, `/login`, `/stream`, `/poll`, `/send`. CORS for `https://www.torn.com`. Step 0 test routes `/echo` and `/ws` removed.
+- [x] War room (`worker/src/room.js`): one SQLite-backed Durable Object **per faction**. Holds queue + sessions + Chain watcher grants. Alarms wake it for the 5 s grace, the hit wait, the 1:10 / 0:30 alerts and the 12 h wipe.
+- [x] Free plan design: members never connect to the room directly. The front Worker holds the SSE stream / long-poll and listens to the room through a hibernating WebSocket, so the room sleeps between changes (no duration bill). Free plan: 100,000 DO requests/day, 13,000 GB-s/day.
+- [x] Rules module (`worker/src/rules.js`): pure functions, 61 vitest tests (`npm test`) covering every rule in SPEC.md.
+- [x] Config module (`worker/src/config.js`): selectors, timings, slot rules, colors, flags. Bump `version` on every change.
+- [x] Wrangler: `ROOMS` binding + `new_sqlite_classes` migration `v1`.
+- [x] Login built now (owner said no temporary dev auth): `/login` makes one Torn API call (`user?selections=profile`, Public key), stores a random 24 h token in the room's SQLite, drops the key. No secret to configure.
+- [x] Local end-to-end test with a fake Torn API: login, refusals, send, stream, poll, alarms.
 
-## Step 2: auth
+## Step 2: consent + settings
 
-- [ ] Consent screen + ToS table (see SPEC.md).
-- [ ] Worker `/login`: one Torn API call (`user` faction/profile, Public key), 24 h token (HMAC signed, secret in Cloudflare env).
-- [ ] Faction settings in a per-faction DO: Chain watcher grants by position and by name.
-- [ ] Never log or store the key.
+- [ ] Consent screen + ToS table in the script (see SPEC.md). One Accept click, then the script reads CAT's key and calls `/login` once a day.
+- [ ] Settings for Leader/Co-leader: Chain watcher grants by position and by name (grants already stored and used by the room; needs a `/send` admin action and the Settings screen).
 
 ## Step 3: readers
 
@@ -58,6 +58,12 @@ Conclusions:
 ## Step 6: live termed war
 
 - [ ] Whole faction, one Chain watcher on standby. Collect feedback.
+
+## Open questions for the owner
+
+- Can a member remove their own + card? Today only Leader/Co-leader/Chain watchers can remove cards (an un-call in CAT still removes a Call card).
+- Bonus slot default target: Outside for now. Should it use the claimer's CAT call target when they have one?
+- Torn PDA: does `GM_xmlhttpRequest` wait 50 s without timing out? If not, lower `pollWaitSeconds` in config.
 
 ## To confirm in game
 

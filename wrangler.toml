@@ -1,3 +1,12 @@
 name = "torn-chain-queue"
 main = "worker/src/index.js"
 compatibility_date = "2026-11-01"
+
+# War room: one SQLite-backed Durable Object per faction (the free plan only allows SQLite ones).
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "WarRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WarRoom"]

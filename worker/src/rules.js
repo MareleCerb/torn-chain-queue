@@ -1,0 +1,595 @@
+// Chain Queue rules.
+// Pure functions only: no I/O, no clock, no randomness. `now` is always passed in.
+// The war room calls reduce() for every message, then view() to build what each member sees.
+//
+// Words used here:
+// - slot: one card in the queue. Each upcoming slot maps to one future chain hit.
+// - regular slot: a slot from a CAT call, the + button or an admin add. Ordered first come, first served.
+// - bonus slot: a slot pinned to a bonus chain number (from CAT's [claim]).
+// - pending: a chain hit that already landed but we do not know who made it yet.
+
+const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const CALL_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+const ADMIN_ROLES = ["leader", "watcher"];
+
+// ---------- small helpers ----------
+
+export function cleanName(v) {
+  return typeof v === "string" && NAME_RE.test(v) ? v : null;
+}
+
+export function cleanId(v) {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 && n < 1e10 ? n : null;
+}
+
+function cleanInt(v, min, max) {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+// A target is "outside" or { id, name } of an enemy member.
+export function cleanTarget(t) {
+  if (t === "outside") return "outside";
+  if (t && typeof t === "object") {
+    const id = cleanId(t.id);
+    const name = cleanName(t.name);
+    if (id && name) return { id, name };
+  }
+  return undefined;
+}
+
+export function isAdmin(role) {
+  return ADMIN_ROLES.includes(role);
+}
+
+// Role of a player inside their faction.
+// leader: Leader and Co-leader (full control + Settings).
+// watcher: Chain watcher, granted by position group or by name.
+// member: everyone else.
+export function roleFor(player, grants, config) {
+  const pos = player && player.position;
+  if (config.roles.fullControl.includes(pos)) return "leader";
+  const g = grants || { positions: [], names: [] };
+  if (g.positions.includes(pos) || g.names.includes(player && player.name)) return "watcher";
+  return "member";
+}
+
+// Chain timer in seconds right now, from the last report. Never below 0.
+export function timerNow(chain, now) {
+  if (chain.timer == null || chain.at == null) return null;
+  return Math.max(0, chain.timer - (now - chain.at) / 1000);
+}
+
+// Alert phase from the chain timer.
+// getReady at 1:10 (flicker + sound), atRisk at 0:30 (whole panel red).
+export function alertFor(chain, now, config) {
+  if (!chain.count) return null;
+  const t = timerNow(chain, now);
+  if (t == null) return null;
+  if (t <= config.timings.alarmAt) return "atRisk";
+  if (t <= config.timings.flickerAt) return "getReady";
+  return null;
+}
+
+// How many cards the panel shows for q queued slots.
+// Under 10: min(max(q + 2, 5), 10). From 10: every card (plus a "Queue full" card drawn by the client).
+export function cardsToShow(q, config) {
+  const { min, max, buffer } = config.slots;
+  if (q >= max) return q;
+  return Math.min(Math.max(q + buffer, min), max);
+}
+
+export function initialState() {
+  return {
+    version: 0,
+    seq: 0,
+    chain: { count: null, timer: null, at: null, nextBonus: null, claimer: null },
+    slots: [],
+    calls: {},
+    targets: {},
+    pending: [],
+    hits: [],
+    alert: null,
+    lastActivity: null,
+  };
+}
+
+function newSlot(state, fields) {
+  state.seq += 1;
+  return {
+    id: "s" + state.seq,
+    owner: null,
+    target: "outside",
+    source: "plus",
+    callId: null,
+    bonusN: null,
+    pendingN: null,
+    graceUntil: null,
+    autoSwitched: false,
+    takenBy: null,
+    lostVs: null,
+    missed: 0,
+    ...fields,
+  };
+}
+
+// Regular slots still waiting for their turn, in queue order.
+function upcomingRegular(state) {
+  return state.slots.filter((s) => s.bonusN == null && s.pendingN == null);
+}
+
+function removeSlot(state, id) {
+  state.slots = state.slots.filter((s) => s.id !== id);
+}
+
+// ---------- message handlers ----------
+
+// CAT calls seen on the page. The list is complete (every call in the faction).
+// New call: join at the end with that target. Same caller inside the 5 s grace: keep the spot.
+// Call gone: the card keeps its spot with an empty target for 5 s, then leaves.
+function applyCalls(state, ev, now, config) {
+  if (!Array.isArray(ev.calls)) return "bad_calls";
+  const seen = new Map();
+  for (const c of ev.calls.slice(0, 200)) {
+    const callId = typeof c.callId === "string" && CALL_ID_RE.test(c.callId) ? c.callId : null;
+    const caller = cleanName(c.caller);
+    const target = cleanTarget({ id: c.targetId, name: c.targetName });
+    if (callId && caller && target) seen.set(callId, { caller, targetId: target.id, targetName: target.name });
+  }
+
+  // Calls that disappeared.
+  for (const [callId, old] of Object.entries(state.calls)) {
+    if (seen.has(callId)) continue;
+    for (const s of state.slots) {
+      if (s.callId !== callId) continue;
+      s.callId = null;
+      // Only a card still on the called target loses it. A card switched to Outside stays as is.
+      const onCalledTarget = s.target && s.target !== "outside" && s.target.id === old.targetId;
+      if (onCalledTarget && s.bonusN == null && s.pendingN == null) {
+        s.target = null;
+        s.graceUntil = now + config.timings.graceMs;
+      }
+    }
+  }
+
+  // New calls, or a call that changed target.
+  for (const [callId, c] of seen) {
+    const old = state.calls[callId];
+    if (old && old.targetId === c.targetId && old.caller === c.caller) continue;
+    const target = { id: c.targetId, name: c.targetName };
+    const slot =
+      state.slots.find((s) => s.callId === callId) ||
+      state.slots.find((s) => s.owner === c.caller && s.graceUntil != null && s.target == null);
+    if (slot) {
+      slot.callId = callId;
+      slot.target = target;
+      slot.graceUntil = null;
+      slot.autoSwitched = false;
+      slot.lostVs = null;
+    } else {
+      state.slots.push(newSlot(state, { owner: c.caller, target, source: "call", callId }));
+    }
+  }
+
+  state.calls = Object.fromEntries(seen);
+  return null;
+}
+
+// Chain box: count, timer, next bonus and who claimed it.
+function applyChain(state, ev, now, config) {
+  const count = cleanInt(ev.count, 0, 1e6);
+  const timer = Number(ev.timer);
+  if (count == null || !Number.isFinite(timer) || timer < 0 || timer > 3600) return "bad_chain";
+  const c = state.chain;
+  const stale = c.at == null || now - c.at > config.timings.staleChainMs;
+
+  if (c.count == null || stale) {
+    // First report, or nobody reported for a long time: resync without touching the queue.
+    c.count = count;
+    c.timer = timer;
+    c.at = now;
+  } else if (count > c.count) {
+    // Real hits landed. Each new chain number takes one slot.
+    const t = timerNow(c, now);
+    const due = t != null && t < config.timings.attackAt;
+    for (let n = c.count + 1; n <= count; n++) attachPending(state, n, due, now);
+    c.count = count;
+    c.timer = timer;
+    c.at = now;
+  } else if (count === c.count) {
+    c.timer = timer;
+    c.at = now;
+  } else {
+    // Lower count: a stale page, unless the chain really ended (timer ran out).
+    if (timerNow(c, now) === 0) {
+      c.count = count;
+      c.timer = timer;
+      c.at = now;
+      for (const p of state.pending) {
+        const s = state.slots.find((x) => x.id === p.slotId);
+        if (s) s.pendingN = null;
+      }
+      state.pending = [];
+    }
+  }
+
+  if ("nextBonus" in ev) applyBonus(state, cleanInt(ev.nextBonus, 1, 1e6), cleanName(ev.claimer));
+  return null;
+}
+
+// Bonus claimed with CAT's [claim]: pin that chain number to the claimer.
+function applyBonus(state, nextBonus, claimer) {
+  state.chain.nextBonus = nextBonus;
+  state.chain.claimer = claimer;
+  const existing = state.slots.find((s) => s.bonusN != null && s.pendingN == null);
+  const valid = nextBonus != null && nextBonus > (state.chain.count || 0);
+  if (claimer && valid) {
+    if (existing && existing.bonusN === nextBonus) {
+      existing.owner = claimer;
+    } else {
+      if (existing) removeSlot(state, existing.id);
+      state.slots.push(newSlot(state, { owner: claimer, bonusN: nextBonus, source: "bonus" }));
+    }
+  } else if (existing) {
+    removeSlot(state, existing.id);
+  }
+}
+
+// One new chain number: it takes the bonus slot pinned to it, or else the first regular slot.
+function attachPending(state, n, due, now) {
+  const slot =
+    state.slots.find((s) => s.bonusN === n && s.pendingN == null) ||
+    state.slots.find((s) => s.bonusN == null && s.pendingN == null);
+  if (slot) slot.pendingN = n;
+  state.pending.push({ n, slotId: slot ? slot.id : null, due, at: now, hitter: null });
+}
+
+// Enemy statuses seen on the page.
+function applyTargets(state, ev) {
+  if (!Array.isArray(ev.targets)) return "bad_targets";
+  for (const t of ev.targets.slice(0, 200)) {
+    const id = cleanId(t.id);
+    const status = typeof t.status === "string" ? t.status.slice(0, 24) : null;
+    if (id && status) state.targets[id] = status;
+  }
+  return null;
+}
+
+// A hit seen in CAT's kill feed or in Recent attacks.
+function applyHit(state, ev, now, config) {
+  const hitter = cleanName(ev.hitter);
+  if (!hitter) return "bad_hit";
+  const n = ev.n == null ? null : cleanInt(ev.n, 1, 1e6);
+  const target = cleanName(ev.target);
+
+  if (ev.result === "lost") {
+    // The owner lost the fight: show "Lost vs target" on their first card.
+    const head = displayOrder(state)[0];
+    if (head && head.slot && head.slot.owner === hitter) head.slot.lostVs = target || "?";
+    return null;
+  }
+
+  // Duplicates: many members report the same hit.
+  if (n != null) {
+    const same = state.hits.find((h) => h.n === n);
+    if (same) return null;
+  } else {
+    const same = state.hits.find(
+      (h) => h.n == null && h.hitter === hitter && h.target === target && Math.abs(h.at - now) <= config.timings.hitMatchMs
+    );
+    if (same) return null;
+  }
+  state.hits.push({ n, hitter, target, at: now, used: false });
+  if (state.hits.length > 100) state.hits = state.hits.slice(-100);
+  return null;
+}
+
+// + button: join at the end with Outside. A member can hold several spots.
+function applyJoin(state, player) {
+  state.slots.push(newSlot(state, { owner: player.name, target: "outside", source: "plus" }));
+  return null;
+}
+
+// Change a card's target.
+// A member can only switch their own card to Outside. Admins can set any target.
+function applySetTarget(state, ev, player) {
+  const slot = state.slots.find((s) => s.id === ev.slotId);
+  if (!slot) return "no_slot";
+  const target = cleanTarget(ev.target);
+  if (!target) return "bad_target";
+  const own = slot.owner === player.name && target === "outside";
+  if (!own && !isAdmin(player.role)) return "forbidden";
+  slot.target = target;
+  slot.graceUntil = null;
+  slot.autoSwitched = false;
+  slot.lostVs = null;
+  return null;
+}
+
+// Leader, Co-leader and Chain watchers: reorder, add, remove, change target, clear.
+function applyAdmin(state, ev, player) {
+  if (!isAdmin(player.role)) return "forbidden";
+  switch (ev.action) {
+    case "reorder": {
+      const slot = upcomingRegular(state).find((s) => s.id === ev.slotId);
+      const to = cleanInt(ev.toIndex, 0, 10000);
+      if (!slot || to == null) return "bad_reorder";
+      removeSlot(state, slot.id);
+      const regular = upcomingRegular(state);
+      const before = regular[to];
+      const at = before ? state.slots.indexOf(before) : state.slots.length;
+      state.slots.splice(at, 0, slot);
+      return null;
+    }
+    case "add": {
+      const owner = cleanName(ev.owner);
+      const target = ev.target == null ? "outside" : cleanTarget(ev.target);
+      if (!owner || !target) return "bad_add";
+      state.slots.push(newSlot(state, { owner, target, source: "admin" }));
+      return null;
+    }
+    case "remove": {
+      const slot = state.slots.find((s) => s.id === ev.slotId && s.pendingN == null);
+      if (!slot) return "no_slot";
+      removeSlot(state, slot.id);
+      return null;
+    }
+    case "setTarget":
+      return applySetTarget(state, ev, player);
+    case "clear": {
+      const fresh = initialState();
+      fresh.version = state.version;
+      fresh.seq = state.seq;
+      Object.assign(state, fresh);
+      return null;
+    }
+    default:
+      return "bad_action";
+  }
+}
+
+// ---------- settle: time based rules, run after every message and on alarms ----------
+
+// Un-call grace over: the empty card leaves.
+function expireGraces(state, now) {
+  state.slots = state.slots.filter((s) => !(s.graceUntil != null && s.target == null && now >= s.graceUntil));
+}
+
+function settle(state, now, config) {
+  const tm = config.timings;
+  expireGraces(state, now);
+
+  // Hits we were waiting on.
+  for (const p of [...state.pending]) {
+    if (p.hitter == null) {
+      const match =
+        state.hits.find((h) => h.n === p.n) ||
+        state.hits.find((h) => h.n == null && !h.used && Math.abs(h.at - p.at) <= tm.hitMatchMs);
+      if (match) {
+        p.hitter = match.hitter;
+        if (match.n == null) match.used = true;
+      }
+    }
+    if (p.hitter != null || now - p.at >= tm.hitWaitMs) finishPending(state, p, config);
+  }
+
+  // Called target in hospital, travelling, jail...: switch to Outside.
+  for (const s of state.slots) {
+    if (s.target && s.target !== "outside") {
+      const status = state.targets[s.target.id];
+      if (status && !config.availableStatuses.includes(status)) {
+        s.target = "outside";
+        s.autoSwitched = true;
+      }
+    }
+  }
+
+  // Delete after the war: nothing reported for a long time.
+  if (state.lastActivity != null && now - state.lastActivity >= tm.idleWipeHours * 3600 * 1000) {
+    const fresh = initialState();
+    fresh.version = state.version;
+    fresh.seq = state.seq;
+    Object.assign(state, fresh);
+  }
+
+  state.alert = alertFor(state.chain, now, config);
+}
+
+// Close one landed hit.
+// Owner hit (or nobody named after the wait): the slot is done.
+// Someone else hit: the slot number is used, but the owner stays first. "taken by X".
+// If the owner was already due (timer under 1:00), it counts as a missed turn.
+function finishPending(state, p, config) {
+  state.pending = state.pending.filter((x) => x !== p);
+  for (const s of state.slots) {
+    s.takenBy = null;
+    s.lostVs = null;
+  }
+  const slot = state.slots.find((s) => s.id === p.slotId);
+  if (!slot) return;
+  const hitter = p.hitter;
+  const ownerHit = hitter == null ? config.unknownHitterIsOwner : hitter === slot.owner;
+  if (ownerHit || slot.bonusN != null) {
+    removeSlot(state, slot.id);
+    return;
+  }
+  slot.pendingN = null;
+  slot.takenBy = hitter;
+  if (p.due) slot.missed += 1;
+}
+
+// ---------- reduce ----------
+
+// Parts of the state that members see. Used to know if a broadcast is needed.
+function fingerprint(state) {
+  return JSON.stringify([
+    state.slots,
+    state.chain.count,
+    state.chain.nextBonus,
+    state.chain.claimer,
+    state.alert,
+  ]);
+}
+
+// Apply one message. Returns { state, changed, error }.
+// ctx: { now, player: { name, role }, config }
+export function reduce(prev, ev, ctx) {
+  const { now, player, config } = ctx;
+  const state = structuredClone(prev);
+  const before = fingerprint(prev);
+  const timerBefore = timerNow(prev.chain, now);
+  let error = null;
+
+  // Expire graces first, so a call that comes after the 5 s cannot rescue the old spot.
+  expireGraces(state, now);
+
+  switch (ev && ev.type) {
+    case "hello":
+    case "tick":
+      break;
+    case "calls":
+      error = applyCalls(state, ev, now, config);
+      break;
+    case "chain":
+      error = applyChain(state, ev, now, config);
+      break;
+    case "targets":
+      error = applyTargets(state, ev);
+      break;
+    case "hit":
+      error = applyHit(state, ev, now, config);
+      break;
+    case "join":
+      error = applyJoin(state, player);
+      break;
+    case "setTarget":
+      error = applySetTarget(state, ev, player);
+      break;
+    case "admin":
+      error = applyAdmin(state, ev, player);
+      break;
+    default:
+      error = "bad_type";
+  }
+
+  if (error) return { state: prev, changed: false, error };
+  if (ev.type !== "tick") state.lastActivity = now;
+  settle(state, now, config);
+
+  const timerAfter = timerNow(state.chain, now);
+  const drift = timerBefore != null && timerAfter != null && Math.abs(timerAfter - timerBefore) > 2;
+  const changed = fingerprint(state) !== before || drift || (timerBefore == null) !== (timerAfter == null);
+  if (changed) state.version += 1;
+  return { state, changed, error: null };
+}
+
+// Next time the room must wake up on its own (grace end, hit wait, alert phase, idle wipe).
+export function nextDeadline(state, now, config) {
+  const tm = config.timings;
+  const times = [];
+  for (const s of state.slots) if (s.graceUntil != null) times.push(s.graceUntil);
+  for (const p of state.pending) times.push(p.at + tm.hitWaitMs);
+  const c = state.chain;
+  if (c.count && c.timer != null && c.at != null) {
+    for (const mark of [tm.flickerAt, tm.alarmAt]) {
+      const at = c.at + (c.timer - mark) * 1000;
+      if (at > now) times.push(at);
+    }
+  }
+  if (state.lastActivity != null) times.push(state.lastActivity + tm.idleWipeHours * 3600 * 1000);
+  const future = times.filter((t) => t > now);
+  return future.length ? Math.min(...future) : null;
+}
+
+// ---------- view: what one member sees ----------
+
+// Upcoming slots with their chain numbers. Bonus slots sit on their pinned number.
+function displayOrder(state) {
+  const count = state.chain.count || 0;
+  const regular = upcomingRegular(state);
+  const pinned = new Map();
+  for (const s of state.slots) if (s.bonusN != null && s.pendingN == null && s.bonusN > count) pinned.set(s.bonusN, s);
+  const list = [];
+  let n = count + 1;
+  let ri = 0;
+  while (ri < regular.length) {
+    const b = pinned.get(n);
+    list.push({ n, slot: b || regular[ri] });
+    if (!b) ri += 1;
+    n += 1;
+  }
+  return list;
+}
+
+export function view(state, me, now, config) {
+  const tm = config.timings;
+  const c = state.chain;
+  const t = timerNow(c, now);
+  const list = displayOrder(state);
+  const queued = list.length;
+  const full = queued >= config.slots.max;
+  const shown = cardsToShow(queued, config);
+
+  const count = c.count || 0;
+  const pinned = new Map();
+  for (const s of state.slots) if (s.bonusN != null && s.pendingN == null && s.bonusN > count) pinned.set(s.bonusN, s);
+  let n = count + 1 + list.length;
+  while (list.length < shown) {
+    list.push({ n, slot: pinned.get(n) || null });
+    n += 1;
+  }
+
+  const cards = list.map(({ n, slot }, i) => {
+    const flags = [];
+    if (n === c.nextBonus || (slot && slot.bonusN != null)) flags.push("bonus");
+    let card;
+    if (!slot) {
+      flags.push("empty");
+      card = { n, id: null, owner: null, target: null, flags };
+    } else {
+      if (slot.autoSwitched) flags.push("autoSwitched");
+      if (slot.takenBy) flags.push("taken");
+      if (slot.lostVs) flags.push("lost");
+      if (slot.missed >= tm.afkAfterMisses) flags.push("afk");
+      if (slot.graceUntil != null && slot.target == null) flags.push("grace");
+      card = {
+        n,
+        id: slot.id,
+        owner: slot.owner,
+        target: slot.target,
+        flags,
+        missed: slot.missed,
+        takenBy: slot.takenBy,
+        lostVs: slot.lostVs,
+        graceMs: slot.graceUntil != null ? Math.max(0, slot.graceUntil - now) : null,
+      };
+    }
+    // Nobody ready for the next hit: anyone can take it with an outside hit.
+    if (i === 0 && (!slot || flags.includes("afk"))) flags.push("outsideNeeded");
+    if (!full && t != null) {
+      card.eta = Math.round(Math.max(0, t - tm.attackAt) + i * (tm.chainResetSeconds - tm.attackAt));
+    }
+    return card;
+  });
+
+  const bonus = [...pinned.values()][0];
+  return {
+    type: "state",
+    version: state.version,
+    configVersion: config.version,
+    asOf: now,
+    chain: {
+      count: c.count,
+      timer: t == null ? null : Math.round(t * 10) / 10,
+      nextBonus: c.nextBonus,
+      claimer: c.claimer,
+    },
+    alert: state.alert,
+    queued,
+    full,
+    slots: cards,
+    bonus: bonus ? { n: bonus.bonusN, owner: bonus.owner } : null,
+    you: me ? { name: me.name, role: me.role } : null,
+  };
+}

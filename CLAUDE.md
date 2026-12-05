@@ -8,7 +8,8 @@ Companion userscript to CAT Script v3 for Torn termed faction wars, plus a Cloud
 
 ## Layout
 
-- `worker/src/index.js`: Cloudflare Worker. Auto-deploys on push to `main` (Workers Builds). Live at https://torn-chain-queue.marelecerb.workers.dev
+- `worker/src/index.js`: Cloudflare Worker router. Auto-deploys on push to `main` (Workers Builds). Live at https://torn-chain-queue.marelecerb.workers.dev
+- `worker/src/room.js`: `WarRoom` Durable Object (SQLite, one per faction). `rules.js`: pure game logic. `config.js`: data sent to scripts. Tests: `worker/test/` (`npm test`).
 - `wrangler.toml`: at repo root, worker name `torn-chain-queue` (must match the Cloudflare worker name).
 - `userscript/`: Tampermonkey / Torn PDA scripts. Installed from the raw GitHub URL, auto-update via `@updateURL`. Bump `@version` on every change.
 
@@ -24,6 +25,8 @@ Companion userscript to CAT Script v3 for Torn termed faction wars, plus a Cloud
 ## Writing style for this owner
 
 No em dashes anywhere (code comments and docs included). Simple words, short sentences.
+
+The owner does not code. Make technical choices yourself and state them in one line. Only ask about how the tool behaves for players, in plain words. Check the "Owner decisions" table in SPEC.md before asking anything: never ask a question it already answers.
 
 ## Verifying
 

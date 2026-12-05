@@ -46,16 +46,29 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Slot owner hits | Slot done, queue moves up |
 | Someone else hits (steal or no look) | Slot done. Owner stays first. Hitter keeps their own later spots. Card shows "taken by X" |
 | Owner loses the fight (Recent attacks row with `--` and negative respect, to confirm) | Card shows "Lost vs target" |
-| Owner misses a turn | No skip. Stays first, keeps flickering |
+| Owner misses a turn (someone else hits after the timer passed 1:00) | No skip. Stays first, keeps flickering |
 | Owner misses 2 turns | Card fades, AFK tag. Chain watchers see a remove hint |
 | Called target goes to hospital or travels | Target auto-switches to Outside, auto-switched style |
 | Next slot has nobody ready | "Outside hit needed" card that anyone can take |
 
 ## Panel display
 
-- Always shown above `.faction-war` on `#/war/rank`. Click the header to collapse/expand.
+- Always shown above `.faction-war` on `#/war/rank`, in **every war** (termed or not). Click the header to collapse/expand, like CAT's Filter and Kill feed sections.
 - Fewer than 10 queued: show `min(max(queued + 2, 5), 10)` cards, the rest as empty slots.
 - 10 or more queued: show every card + a "Queue full" card. Past 10, no per-slot time estimates, just watch the timer.
+- The + button stays visible when the queue is full. Nobody is ever blocked.
+
+## Owner decisions (2026-12-05, do not ask again)
+
+| Topic | Decision |
+| --- | --- |
+| When shown | Every war. Collapsible header |
+| Login | One Accept click on first launch (consent + ToS table). After that it is invisible. No other auth, no dev auth |
+| Steal vs missed turn | Someone else hits before 1:00: steal (no penalty). After 1:00: missed turn for the owner |
+| + when full | Stays visible |
+| Unknown hitter | If no report names the hitter within 6 s, it counts as the owner's hit |
+| Auto-switch | Any enemy status other than `Okay` (hospital, travel, abroad, jail) switches the card to Outside |
+| Delete after the war | Queue and hits wiped after 12 h with no reports, or when a leader/watcher clears it |
 
 ## Card styles
 
@@ -117,9 +130,33 @@ Hit detection layers (merged by the worker, deduplicated by chain number):
 2. CAT kill feed: who hit (CAT users).
 3. Recent attacks: who hit (everyone) + failed attacks (`--` rows). Only when someone has the chain view open.
 
+## Endpoints (worker)
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /ping` | anyone | health check |
+| `GET /config` | anyone | config JSON (selectors, timings, colors, flags) |
+| `POST /login` | script | `{ key }` from CAT. One Torn API call, returns `{ token, role, player, faction }`. Key dropped |
+| `GET /stream` | desktop | SSE: `event: config` first, then `event: state` on every change. Ends after 10 min, reconnect |
+| `GET /poll?since=<version>` | Torn PDA | waits up to 50 s, returns the new `state` or `{ type: "idle" }` |
+| `POST /send` | script | one message (below). Answers `{ ok, version }` or `{ ok: false, error }` |
+
+All but `/ping` and `/config` need `Authorization: Bearer <token>`.
+Scripts send `chain` only when the count or bonus changes, or the timer drifts 3 s or more (the worker counts down on its own).
+
 ## Messages
 
 Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `admin`.
+
+| Type | Fields |
+| --- | --- |
+| `calls` | `calls: [{ callId, caller, targetId, targetName }]` (every call on the page) |
+| `chain` | `count, timer` (seconds), `nextBonus, claimer` |
+| `targets` | `targets: [{ id, status }]` |
+| `hit` | `n` (chain number or null), `hitter, target, result` (`"hit"` or `"lost"`) |
+| `join` | none (Outside by default) |
+| `setTarget` | `slotId, target` (`"outside"` or `{ id, name }`) |
+| `admin` | `action`: `reorder` (slotId, toIndex), `add` (owner, target), `remove` (slotId), `setTarget`, `clear` |
 Worker to script: `config` (selectors, timings, slot rules, colors, flags), `state` (full queue), `error`.
 Scripts never edit the queue directly; the worker decides and broadcasts one state. Duplicate reports are merged by callId and chain number.
 
@@ -133,8 +170,10 @@ Example state:
   "slots": [
     { "n": 218, "owner": "KiwiGuy26", "target": { "id": 4436707, "name": "OynxVale" }, "flags": [] },
     { "n": 219, "owner": "Hashul", "target": "outside", "flags": ["autoSwitched"] },
-    { "n": 220, "owner": null, "target": null, "flags": [] }
+    { "n": 220, "owner": null, "target": null, "flags": ["empty"] }
   ],
   "you": { "role": "watcher" }
 }
 ```
+
+Card flags: `bonus`, `autoSwitched`, `taken` (+ `takenBy`), `lost` (+ `lostVs`), `afk`, `grace` (+ `graceMs`), `empty`, `outsideNeeded`. Cards carry `eta` (seconds) when fewer than 10 are queued. Roles: `leader` (Leader, Co-leader), `watcher`, `member`.
