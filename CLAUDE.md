@@ -1,0 +1,31 @@
+# Chain Queue: notes for Claude
+
+Read `docs/SPEC.md` (what we build) and `docs/ROADMAP.md` (status and next step) before working.
+
+## Project
+
+Companion userscript to CAT Script v3 for Torn termed faction wars, plus a Cloudflare Worker that holds all the logic. Owner plays Torn (faction Ethereal Blade, ID 50424).
+
+## Layout
+
+- `worker/src/index.js`: Cloudflare Worker. Auto-deploys on push to `main` (Workers Builds). Live at https://torn-chain-queue.marelecerb.workers.dev
+- `wrangler.toml`: at repo root, worker name `torn-chain-queue` (must match the Cloudflare worker name).
+- `userscript/`: Tampermonkey / Torn PDA scripts. Installed from the raw GitHub URL, auto-update via `@updateURL`. Bump `@version` on every change.
+
+## Non-negotiable rules
+
+1. Torn scripting rules: read only the page being viewed, zero requests to torn.com, never click or automate game actions, never refresh pages.
+2. No remote code: the worker sends data and config, never JavaScript.
+3. Worker URL is hardcoded and validated in the script (`https://*.workers.dev` only).
+4. API keys: only with explicit consent, Public level, never stored or logged.
+5. Transport: SSE stream over `GM_xmlhttpRequest` on desktop, long-polling on Torn PDA. No short polling (Cloudflare free plan limits).
+6. Keep game logic in the worker's pure Rules module, with unit tests.
+
+## Writing style for this owner
+
+No em dashes anywhere (code comments and docs included). Simple words, short sentences.
+
+## Verifying
+
+- `npx -y wrangler@4 deploy --dry-run --outdir /tmp/wout` before pushing worker changes.
+- After pushing, check the Cloudflare build with `gh api repos/MareleCerb/torn-chain-queue/commits/<sha>/check-runs`.

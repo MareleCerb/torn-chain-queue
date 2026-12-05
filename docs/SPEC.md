@@ -1,0 +1,140 @@
+# Chain Queue: Spec
+
+Companion userscript to CAT Script v3 (Torn faction war tool by JESUUS [2353554]) for **termed wars**. Adds one panel, "Chain Queue", above the war player list (`#/war/rank`) that tells every faction member who takes the next chain hit and on which target. Goal: hold the chain cheaply, one hit each time the chain timer reaches 1:00.
+
+Full build plan doc (Claude Doc): https://claude.ai/artifact/T1nDu9ZKp7ymzzu7uHUPte
+
+## Core idea
+
+- Each slot = one chain hit, tied to its chain number (slot #218 = the 218th hit).
+- The queue moves forward on real hits (chain count goes up), never on people. It cannot get stuck.
+- The worker is the brain (all rules). The userscript is a thin client: reads the page, sends observations, draws the state it receives.
+
+## Joining and leaving
+
+| Action | Result |
+| --- | --- |
+| Member clicks Call in CAT | Added at the end with that target |
+| Anyone clicks the + slot | Added at the end with Outside selected. Members already queued can hold several spots |
+| Member un-calls in CAT | Card stays with an empty target for 5 seconds. New call within 5 s keeps the spot, otherwise removed |
+| Member clicks Outside on their own card | That card's target switches to Outside |
+| Member claims a bonus with CAT's [claim] link | The matching bonus slot is assigned to them |
+
+CAT allows only one active call per member, so Call gives at most one spot. Extra spots come from +.
+
+## Order and control
+
+- First come, first served. No cap, nobody is ever blocked.
+- Leader and Co-leader: full control, and the only ones who open Settings.
+- Chain watchers: same queue powers (reorder, add, remove, change any card's target via dropdown of enemy members + Outside).
+- Settings: Leader/Co-leader grant Chain watcher by position group (current positions: Leadership, Blade master, Chain command) or by individual player.
+
+## Timing per slot
+
+| Chain timer | What happens |
+| --- | --- |
+| 1:10 | Slot owner's card flickers + sound (sound on by default, each member can mute) |
+| 1:00 | Slot owner starts the attack |
+| 0:30 | No hit detected: whole panel flashes red, anyone hits now |
+
+A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot lasts about 4 minutes.
+
+## Reaction engine
+
+| Event | Reaction |
+| --- | --- |
+| Slot owner hits | Slot done, queue moves up |
+| Someone else hits (steal or no look) | Slot done. Owner stays first. Hitter keeps their own later spots. Card shows "taken by X" |
+| Owner loses the fight (Recent attacks row with `--` and negative respect, to confirm) | Card shows "Lost vs target" |
+| Owner misses a turn | No skip. Stays first, keeps flickering |
+| Owner misses 2 turns | Card fades, AFK tag. Chain watchers see a remove hint |
+| Called target goes to hospital or travels | Target auto-switches to Outside, auto-switched style |
+| Next slot has nobody ready | "Outside hit needed" card that anyone can take |
+
+## Panel display
+
+- Always shown above `.faction-war` on `#/war/rank`. Click the header to collapse/expand.
+- Fewer than 10 queued: show `min(max(queued + 2, 5), 10)` cards, the rest as empty slots.
+- 10 or more queued: show every card + a "Queue full" card. Past 10, no per-slot time estimates, just watch the timer.
+
+## Card styles
+
+| State | Style |
+| --- | --- |
+| Normal | Default |
+| Your turn | Flickering |
+| Bonus hit | Gold border + background |
+| Auto-switched to Outside | Orange dashed border + switch badge |
+| Taken by someone else | Grey, "taken by X" |
+| Lost fight | Red outline, "Lost vs target" |
+| AFK | Faded, AFK badge |
+| Chain at risk | Whole panel flashes red |
+
+## Security and auth
+
+- First launch: consent screen with ToS table. "Chain Queue will reuse your CAT API key once a day to check your faction and position. Never stored."
+- Script reads the key CAT saved in localStorage, sends it once to the worker. Worker calls the Torn API (Public level), gets faction + position, returns a 24 h session token, drops the key.
+- Without consent, the script does nothing. A member only sees and edits their own faction's queue.
+
+ToS table:
+
+| Field | Value |
+| --- | --- |
+| Data storage | Temporary: queue and hit history kept for the war only, deleted when it ends |
+| Data sharing | Faction: visible to faction members using Chain Queue |
+| Purpose of use | Competitive advantage: chain coordination during faction wars |
+| Key storage and sharing | Not stored, not shared. Used once a day to verify faction and position |
+| Key access level | Public |
+
+## Hard rules (Torn scripting rules + our own)
+
+1. Read only the page the member is viewing. Never load or scrape other pages.
+2. Zero requests to torn.com. Only the worker calls the official API (one call per member per day).
+3. Never click, never open attacks, never refresh. Every hit is a human click.
+4. The worker sends data and config only, never code. No eval, no remote JS.
+5. The worker URL is hardcoded and validated (must be `https://*.workers.dev`), so a bad URL can never become a relative request to torn.com.
+
+## Data sources (selectors, from saved pages on 2026-12-05)
+
+These live in worker config so a CAT layout change is fixed without a reinstall.
+
+| Data | Selector | Example |
+| --- | --- | --- |
+| Panel anchor | `.faction-war` (insert our panel before it) | |
+| Chain count | `.chain-box-center-stat` | 214 |
+| Chain timer | `.chain-box-timeleft` | 03:45 |
+| Next bonus / claim | `#cat-bonus-claim-row` | Next bonus (250): unclaimed |
+| All faction calls | `.call-button[data-call-state]` | `other:RoelerNL:<callId>:online`, `my:Hashul:<callId>`, `none:locked` |
+| Called target | `data-cached-member-id`, `data-cached-member-name` on the call button | 4436707, OynxVale |
+| Enemy row | `li.enemy[data-cat-uid][data-cat-status]` | 4299724, offline |
+| Enemy status | `.status` inside the row | Okay, Hospital, UK |
+| Termed war flag | CAT's "Termed: Yes" text near the med deal block | Termed: Yes |
+| Kill feed (CAT users only) | `.cat-kf-line` with `.cat-kf-tag`, `.cat-kf-thief`, `.cat-kf-victim`, `.cat-kf-target` | STOLEN, Sk8trix |
+| Recent attacks (chain view only) | `.chain-attacks-list li` with `.attack-number`, `.honor-text` (left hitter, right target), `.respect .value`, `.time` | #217 KiwiGuy26 to AdvanceEPIC +4.05 |
+
+Hit detection layers (merged by the worker, deduplicated by chain number):
+1. Chain count goes up: slot done (always visible).
+2. CAT kill feed: who hit (CAT users).
+3. Recent attacks: who hit (everyone) + failed attacks (`--` rows). Only when someone has the chain view open.
+
+## Messages
+
+Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `admin`.
+Worker to script: `config` (selectors, timings, slot rules, colors, flags), `state` (full queue), `error`.
+Scripts never edit the queue directly; the worker decides and broadcasts one state. Duplicate reports are merged by callId and chain number.
+
+Example state:
+
+```json
+{
+  "type": "state",
+  "chain": { "count": 217, "timer": 64, "nextBonus": 250 },
+  "alert": "getReady",
+  "slots": [
+    { "n": 218, "owner": "KiwiGuy26", "target": { "id": 4436707, "name": "OynxVale" }, "flags": [] },
+    { "n": 219, "owner": "Hashul", "target": "outside", "flags": ["autoSwitched"] },
+    { "n": 220, "owner": null, "target": null, "flags": [] }
+  ],
+  "you": { "role": "watcher" }
+}
+```
