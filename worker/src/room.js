@@ -7,7 +7,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { CONFIG } from "./config.js";
-import { initialState, reduce, view, roleFor, nextDeadline, cleanName, cleanGrants, withDefaults } from "./rules.js";
+import { initialState, reduce, view, roleFor, nextDeadline, cleanName, cleanGrants, withDefaults, isAdmin } from "./rules.js";
 import { tally, usageView } from "./usage.js";
 
 const MAX_BODY = 32 * 1024;
@@ -36,6 +36,8 @@ export class WarRoom extends DurableObject {
       this.usagePending = 0;
       this.usageSavedAt = Date.now();
       this.markSaved();
+      // "Who's on": when each member's link was last open. Memory only (no storage writes).
+      this.seenAt = new Map();
       this.alarmAt = await ctx.storage.getAlarm();
     });
   }
@@ -127,15 +129,41 @@ export class WarRoom extends DurableObject {
     this.ctx.acceptWebSocket(server);
     // Store who it is, not the role: the role is worked out again on every push,
     // so a new Chain watcher grant applies right away.
+    const now = Date.now();
+    const wasOn = this.online(now).includes(me.name);
     server.serializeAttachment({ pid: me.pid, name: me.name, position: me.position });
-    server.send(JSON.stringify(this.viewFor(me, Date.now())));
+    this.seenAt.set(me.name, now);
+    server.send(JSON.stringify(this.viewFor(me, now)));
+    // Someone new is on: tell Full control and Chain watchers. Torn PDA asks again after every answer,
+    // which is the same member still on, so it sends nothing. A member leaving shows on the next update.
+    if (!wasOn) this.broadcast(now, true);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // Names with the panel open now, or within the grace (Torn PDA asks again every ~50 s).
+  online(now) {
+    const grace = CONFIG.timings.presenceGraceSeconds * 1000;
+    const names = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        const a = ws.deserializeAttachment();
+        if (a && a.name) names.add(a.name);
+      } catch {
+        // Closed socket.
+      }
+    }
+    for (const [name, at] of this.seenAt) {
+      if (now - at <= grace) names.add(name);
+      else if (!names.has(name)) this.seenAt.delete(name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
   }
 
   // State for one member. Leaders also get what the Settings screen needs.
   viewFor(who, now) {
     const me = { ...who, role: roleFor(who, this.grants, CONFIG) };
     const v = view(this.state, me, now, CONFIG);
+    if (isAdmin(me.role)) v.online = this.online(now);
     if (me.role === "leader") {
       v.usage = usageView(this.usage, now, CONFIG.freePlan);
       const rows = this.sql.exec("SELECT DISTINCT name, position FROM sessions WHERE exp > ?", now).toArray();
@@ -196,10 +224,13 @@ export class WarRoom extends DurableObject {
     return r;
   }
 
-  broadcast(now) {
+  // adminsOnly: a "Who's on" change, which only Full control and Chain watchers see.
+  broadcast(now, adminsOnly) {
     for (const ws of this.ctx.getWebSockets()) {
       try {
-        ws.send(JSON.stringify(this.viewFor(ws.deserializeAttachment(), now)));
+        const who = ws.deserializeAttachment();
+        if (adminsOnly && !isAdmin(roleFor(who, this.grants, CONFIG))) continue;
+        ws.send(JSON.stringify(this.viewFor(who, now)));
       } catch {
         // A closed socket: the front Worker reconnects on its own.
       }
@@ -233,6 +264,12 @@ export class WarRoom extends DurableObject {
   }
 
   async webSocketClose(ws, code) {
+    try {
+      const a = ws.deserializeAttachment();
+      if (a && a.name) this.seenAt.set(a.name, Date.now());
+    } catch {
+      // No attachment.
+    }
     try {
       ws.close(code === 1005 ? 1000 : code, "bye");
     } catch {

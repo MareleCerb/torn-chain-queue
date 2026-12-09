@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-06 (v0.7.0)
+Last update: 2026-12-09 (v0.8.0)
 
 ## Step 0: connection test (DONE)
 
@@ -47,11 +47,11 @@ Conclusions:
 
 ## Step 3: readers (DONE 2026-12-05)
 
-- [x] Selectors checked against the two saved pages (player list view and chain view). Fixes: enemy status read from the `.status` class (the text is a countdown or a country), termed flag in `#cat-war-status-bar`, our members from `li.your`, hitter faction from the profile link, kill feed time from `.cat-kf-ago[data-ts]`.
-- [x] Readers in `userscript/chain-queue.user.js` v0.3.0, between `READERS:BEGIN` and `READERS:END`: chain box, calls, enemy statuses, kill feed, Recent attacks, termed flag, our members. Rules in SPEC.md "Readers".
+- [x] Selectors checked against the two saved pages (player list view and chain view). Fixes: enemy status read from the `.status` class (the text is a countdown or a country), CAT's war status bar in `#cat-war-status-bar`, our members from `li.your`, hitter faction from the profile link, kill feed time from `.cat-kf-ago[data-ts]`.
+- [x] Readers in `userscript/chain-queue.user.js` v0.3.0, between `READERS:BEGIN` and `READERS:END`: chain box, calls, enemy statuses, kill feed, Recent attacks, war status bar, our members. Rules in SPEC.md "Readers".
 - [x] Send only changes. Selectors and timings from worker config (`2026-12-05.3`).
 - [x] The link, readers and panel run on the chain view too (panel above "Recent attacks", v0.3.1).
-- [x] In game (v0.3.0): connected, live stream, "Reading: chain 425, 9 calls, 20 enemies, 1 kill feed lines, termed war".
+- [x] In game (v0.3.0): connected, live stream, "Reading: chain 425, 9 calls, 20 enemies, 1 kill feed lines".
 - [x] Panel recolored with The Great Stag palette, footer tagline with links.
 - [x] Tests: 15 reader unit tests on trimmed copies of the saved pages (`test-e2e/fixtures/`, 84 unit tests in total). Browser test sections 8 and 9: readers on both saved pages, countdown sends nothing, only changes are sent, enemy hits and old rows are skipped.
 
@@ -101,13 +101,34 @@ Conclusions:
 - [x] Config `2026-12-06.4`: `shareJitterMs`, `healthStableSeconds`, `freePlan`.
 - [ ] In game: check Server usage today after a war hour, compare with the budget test.
 
-## Step 6: live termed war
+## v0.8.0: chain mode, Copy queue, Who's on (DONE 2026-12-09)
 
-- [ ] Whole faction on v0.7.0, one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Collect feedback.
+- [x] Two modes, switched on their own for the whole faction: war mode (any war) and chain mode (no war, chain view only, Outside hits only). Worker decides from the pages' war signal (`war` message), with a 10 min wait before leaving war mode.
+- [x] War starts: the queue stays. War ends: order kept, enemy targets become Outside, CAT war facts dropped.
+- [x] Chain mode bonus: the card on a Torn bonus number (`bonusHits`) gets the bonus style. No claim.
+- [x] Copy queue button (everyone): one line, names and hit numbers. Paste in faction chat by hand. Fallback box when the device refuses to copy.
+- [x] Who's on section (Full control and Chain watchers), can be hidden. Worker memory only.
+- [x] Mode label in the header. Consent text: data deleted after 12 h with no chain activity.
+- [x] Page warning checks only the parts each mode needs.
+- [x] Code, tests and docs speak of wars in general: the script is for every war.
+- [x] Config `2026-12-09.1`: `warSignals`, `warRefreshSeconds`, `warOffSeconds`, `presenceGraceSeconds`, `bonusHits`.
+- [x] Tests: 133 unit tests (new `chainmode.test.js`), browser test section 15 (chain mode, bonus, copy, Who's on, war switch), budget test in chain mode (`SIM_MODE=chain`).
+- [ ] In game: open the chain view outside a war. Check the panel shows "⛓️ Chain" and reads the chain box and Recent attacks. Save the page (Ctrl+S) when possible, so the tests can use a real no-war page.
+- [ ] In game: Copy queue on desktop and on Torn PDA.
+
+## Step 6: live war
+
+- [ ] Before the war: try chain mode on a normal faction chain (free practice of the queue and alerts).
+- [ ] Whole faction on v0.8.0, one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check the header switches to "⚔️ War" when the war starts. Collect feedback.
+
+## Ideas on hold
+
+- Shifts: members sign up for a time block ("I cover 20:00 to 22:00"). Not built.
+- Practice mode (leader-only fake turn): proposed, not answered.
 
 ## To confirm in game
 
-- Step 3: open the war page, check the status line ("Reading: chain ..., N calls, N enemies, termed war").
+- Step 3: open the war page, check the status line ("Reading: chain ..., N calls, N enemies, war on page").
 - The bonus row text once a bonus is claimed (the reader expects the claimer's name after the colon; saved pages only had "unclaimed").
 - Kill feed lines for normal hits (saved pages only had a STOLEN line).
 

@@ -1,6 +1,10 @@
 # Chain Queue: Spec
 
-Companion userscript to CAT Script v3 (Torn faction war tool by JESUUS [2353554]) for **termed wars**. Adds one panel, "Chain Queue", above the war player list (`#/war/rank`) that tells every faction member who takes the next chain hit and on which target. Goal: hold the chain cheaply, one hit each time the chain timer reaches 1:00.
+Companion userscript to CAT Script v3 (Torn faction war tool by JESUUS [2353554]) for **faction wars and normal chains**. Adds one panel, "Chain Queue", that tells every faction member who takes the next chain hit and on which target. Goal: hold the chain cheaply, one hit each time the chain timer reaches 1:00.
+
+Two modes, switched on their own (v0.8.0):
+- **War mode**: a war is on. Panel above the war player list (`#/war/rank`) and on the chain view. CAT calls, enemy targets, hospital check, CAT bonus claims.
+- **Chain mode**: no war. Panel on the chain view only (`#/war/chain`). Every card is Outside, joined with "+ Take a spot". Bonus numbers come from Torn's bonus list.
 
 Full build plan doc (Claude Doc): https://claude.ai/artifact/T1nDu9ZKp7ymzzu7uHUPte
 
@@ -23,6 +27,40 @@ Full build plan doc (Claude Doc): https://claude.ai/artifact/T1nDu9ZKp7ymzzu7uHU
 CAT allows only one active call per member, so Call gives at most one spot. Extra spots come from +.
 
 Hospital check (claims only): a member who calls a target in hospital joins at the end like everyone. Each turn is about 4 min (turn of card i = time until the timer reaches 1:00, plus 4 min per card before it). If the target is still in hospital when that turn comes, the next ready player who joins goes ahead of the card, again and again, until its turn comes after the target is out. Not enough players behind it: the card stays last. The card shows "hospitalized, out in 12:30". A card moved by hand (arrows, drag) stays where it was put. Waiting cards keep their own order.
+
+## Modes (v0.8.0)
+
+- The worker decides the mode for the whole faction, so every member sees the same queue.
+- War signal: CAT shows its war parts only during a war. Any of `warSignals` on a member's page (Torn's war list `.faction-war`, CAT's bonus row, war status bar, Call buttons, enemy rows) = war on. The script says so (`war { on: true }`) and refreshes it every 3 min (`warRefreshSeconds`) while the page shows it.
+- No war: a page with the chain box and none of the war parts for 10 s says `war { on: false }` (at most once a minute, only while the worker is in war mode). The worker goes back to chain mode only if nobody said "war is on" for 10 min (`warOffSeconds`), so one odd page (CAT slow or missing) cannot end a war.
+- War starts while a chain queue exists: the queue stays as is. CAT calls add cards behind it.
+- War ends: cards keep the order players saw. Enemy targets become Outside. CAT bonus pins, calls, enemy statuses and page warnings are dropped.
+- New room or after the 12 h wipe: chain mode.
+- Header shows the mode: "⚔️ War" or "⛓️ Chain".
+
+| | War mode | Chain mode |
+| --- | --- | --- |
+| Panel on | Player list view + chain view | Chain view only |
+| Join | CAT Call + Take a spot | Take a spot |
+| Targets | Enemies or Outside | Always Outside (no target picker) |
+| Hospital check, enemy tags | Yes | No |
+| Bonus cards | CAT [claim] pins the number to the claimer | The card on a bonus number (`bonusHits`: 10, 25, 50, 100, 250, 500, 1000...) gets the bonus style. No claim, no pin |
+| Hit detection | Chain count + CAT kill feed + Recent attacks | Chain count + Recent attacks |
+| Alerts, roles, Settings | Same | Same |
+
+## Copy queue (v0.8.0)
+
+- Button under the cards, for everyone.
+- Copies one line: every queued card in order, name and chain number: `Hashul (#413), Sk8trix (#414), KiwiGuy26 (#415)`.
+- The member pastes and sends it in faction chat by hand. Chain Queue never writes in the chat and never sends anything there.
+- If the device refuses to copy (some Torn PDA versions), the line shows selected in a box to copy by hand.
+
+## Who's on (v0.8.0)
+
+- Full control and Chain watchers only. Own section under the queue, "Who's on (N)", with show/hide (saved per member).
+- "On" = has the faction war or chain view open with Chain Queue live. A member stays listed 90 s after their link drops (`presenceGraceSeconds`), so Torn PDA's long-poll gaps do not flicker.
+- A new member coming on is pushed to Full control and Chain watchers right away. A member leaving shows on the next update.
+- Counted in the worker's memory only (no storage writes).
 
 ## Order and control
 
@@ -60,12 +98,12 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 
 ## Panel display
 
-- Always shown above `.faction-war` on `#/war/rank`, in **every war** (termed or not). Click the header to collapse/expand, like CAT's Filter and Kill feed sections.
+- War mode: above `.faction-war` on `#/war/rank` and above "Recent attacks" on `#/war/chain`, in every war. Chain mode: chain view only. Click the header to collapse/expand, like CAT's Filter and Kill feed sections.
 - Fewer than 10 queued: show `min(max(queued + 2, 5), 10)` cards, the rest as empty slots.
 - 10 or more queued: show every card + a "Queue full" card. Past 10, no per-slot time estimates, just watch the timer.
 - The + button stays visible when the queue is full. Nobody is ever blocked.
 - Settings button (Leader, Co-leader, Full control) at the top, right under the header.
-- Top line: chain count, timer (counts down locally between updates), next bonus and its claimer.
+- Top line: chain count, timer (counts down locally between updates), next bonus (and its claimer in war mode).
 - Each card: chain number, owner (yours in gold, "(you)"), target (profile link) or Outside, badges, time estimate.
 - Members: on their own cards, "Outside" (when on an enemy) and remove. Nothing on other cards.
 - Leader, Full control and Chain watchers: on every card, a target dropdown (Outside + enemies, unavailable ones marked), up/down arrows, remove. Drag and drop on desktop. "Add to queue" by player name, "Clear queue".
@@ -104,6 +142,16 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Server usage (2026-12-06) | Leaders see today's Cloudflare usage in Settings: three bars (server requests, queue room requests, storage writes) against the free plan, one bar per hour, and the pace for the day |
 | Page warning (2026-12-06) | When a member's page is missing a part Chain Queue reads, Leaders and Chain watchers see "Chain Queue can't read: ..." with who saw it. Members do not see it |
 | Daily limit (2026-12-06) | If the free plan runs out, every panel says so and shows when it comes back (00:00 UTC, in the member's own time) |
+| Every war (2026-12-09) | The script is for every kind of war. Docs and code never single out one kind |
+| Chain mode (2026-12-09) | Outside a war the script runs on the chain view, Outside hits only. Hold mode: one hit each time the timer reaches 1:00 (no push mode: pushing needs no queue) |
+| Auto mode switch (2026-12-09) | The script detects a war by itself and switches. No setting |
+| Bonus in chain mode (2026-12-09) | Whoever's card lands on a bonus number gets the bonus style. No claim |
+| Who's on (2026-12-09) | Own section, can be hidden. Full control and Chain watchers only |
+| Copy queue (2026-12-09) | One line, names and hit numbers only. Button for everyone. Copy only: no writing in the chat, no auto-send (Torn rules) |
+| Roles in chain mode (2026-12-09) | Same roles as in wars |
+| Mode switch details (2026-12-09) | War starts: queue stays. War ends: enemy targets become Outside, order kept. Mode label in the header |
+| Shifts (2026-12-09) | Idea on hold: members sign up for time blocks. Not built |
+| Chain goal (2026-12-09) | Not wanted |
 
 ## Card styles
 
@@ -128,9 +176,9 @@ ToS table:
 
 | Field | Value |
 | --- | --- |
-| Data storage | Temporary: queue and hit history kept for the war only, deleted when it ends |
+| Data storage | Temporary: queue and hit history deleted after 12 h with no chain activity |
 | Data sharing | Faction: visible to faction members using Chain Queue |
-| Purpose of use | Competitive advantage: chain coordination during faction wars |
+| Purpose of use | Competitive advantage: chain coordination for faction chains and wars |
 | Key storage and sharing | Not stored, not shared. Used once a day to verify faction and position |
 | Key access level | Public |
 
@@ -145,7 +193,7 @@ ToS table:
 ## Data sources (selectors, checked on saved pages 2026-12-05)
 
 These live in worker config so a CAT layout change is fixed without a reinstall.
-Saved pages: player list view (`#/war/rank`) and chain view (`#/war/chain`). Trimmed copies are in `test-e2e/fixtures/`.
+Saved pages: player list view (`#/war/rank`) and chain view (`#/war/chain`), both during a war. Trimmed copies are in `test-e2e/fixtures/`. No page was saved outside a war yet: chain mode assumes the chain view has the same chain box and Recent attacks. To check when a no-war page is saved (fix in config, no reinstall).
 
 | Data | Selector | Example | Where |
 | --- | --- | --- | --- |
@@ -159,7 +207,8 @@ Saved pages: player list view (`#/war/rank`) and chain view (`#/war/chain`). Tri
 | Enemy row | `li.enemy[data-cat-uid][data-cat-status]` | 4299724, offline | Player list view |
 | Enemy status | class of `.status` in the row: `okay`, `hospital`, `traveling`, `abroad`, `jail`, `federal` (the text shows a countdown or a country, so we read the class) | `hospital` shows 00:18:45 | Player list view |
 | Our members | `li.your`, name in `.honor-text:not(.honor-text-svg)` | Hashul | Player list view |
-| Termed war flag | `#cat-war-status-bar` contains "Termed: Yes" | Termed: Yes | Player list view |
+| War status bar (CAT) | `#cat-war-status-bar` (presence only) | | Player list view |
+| War signal | any of `warSignals`: `.faction-war`, `#cat-bonus-claim-row`, `#cat-war-status-bar`, `.call-button[data-call-state]`, `li.enemy[data-cat-uid]` | | Both views |
 | Kill feed (CAT users only) | `.cat-kf-line` with `.cat-kf-tag`, `.cat-kf-thief`, `.cat-kf-victim`, `.cat-kf-target`, time in `.cat-kf-ago[data-ts]` (ms) | STOLEN, Sk8trix | Both views |
 | Recent attacks | `.chain-attacks-list li`: `.attack-number` (`#217` or `--`), `.left-player` (hitter, faction in the `step=profile&ID=` link), `.right-player` (target), `.respect .value`, `.time` (`33 s`, `3 m`), `.link a` (attack log, used as the row key) | #217 KiwiGuy26 to AdvanceEPIC +4.05 | Chain view only |
 
@@ -181,11 +230,12 @@ Hit detection layers (merged by the worker, deduplicated by chain number):
 - The connection and reader details ("Connected as ...", "Reading: chain 398, 5 calls, 20 enemies, ...") are kept in a hidden block in the panel (`#cq-debug`) for the tests. Players do not see them.
 - Page facts (`chain`, `calls`, `targets`, `hit`) wait a random 0 to 2 s, then go out only if the last state's `seen` says the worker does not have them yet (see "Free plan budget").
 - Full picture resent after a new connection: each desktop stream (every 10 min), the first long-poll after an error. Not after every long-poll.
-- Page health: on each view the script checks the parts it should find (rank: chain box, Call buttons, enemy list, our members, bonus row, war status bar; chain: chain box, bonus row, Recent attacks once the chain is past 10). A part missing for 10 s (`healthStableSeconds`) is reported once (`health` message). A member whose page has a part the worker flagged clears it right away (at most once a minute). Flagging only happens when a member's own page changes.
+- Page health: on each view the script checks the parts it should find (war mode, rank: chain box, Call buttons, enemy list, our members, bonus row, war status bar; war mode, chain: chain box, bonus row, Recent attacks once the chain is past 10; chain mode, chain: chain box, Recent attacks). A part missing for 10 s (`healthStableSeconds`) is reported once (`health` message). A member whose page has a part the worker flagged clears it right away (at most once a minute). Flagging only happens when a member's own page changes.
 - Hospital rows also send `outIn` (seconds left, from the countdown text). Sent again only when the status changes or the countdown jumps 30 s or more (revive, new hit).
-- Termed flag: read and shown in the status line only (the panel shows in every war).
+- War signal: read on every page change (`war`, see "Modes"). Shown in the hidden status line ("war on page").
+- Chain mode: page health checks only the chain box and Recent attacks on the chain view. No checks on the player list view.
 
-## Free plan budget (v0.7.0)
+## Free plan budget (v0.7.0, checked again for v0.8.0)
 
 Cloudflare free plan, per day, reset at 00:00 UTC: 100,000 worker requests, 100,000 Durable Object requests, 100,000 storage rows written. Over a limit, calls fail until the reset.
 
@@ -195,6 +245,9 @@ Measured with the budget test (`test-e2e/budget.cjs`): 20 members (10 desktop, 1
 | --- | --- | --- |
 | v0.6.0 | about 27,800 | 3.6 |
 | v0.7.0 | about 3,000 | 33 (a full day of busy war fits) |
+| v0.8.0 | about 3,100 (war refresh adds a few sends) | 32 |
+
+Chain mode (v0.8.0, `SIM_MODE=chain`): 20 members on the chain view, 15 hits per hour (holding the chain). About 1,600 requests per hour, about 38,000 for a full day of chain holding. A 24 h chain fits with room to spare.
 
 How v0.7.0 keeps it low:
 - Torn PDA resends the full page picture only on a new connection, not after every long-poll (that caused a loop: each resend changed the state, which ended every poll, which caused more resends).
@@ -228,10 +281,11 @@ Scripts send `chain` only when the count or bonus changes, or the timer drifts 3
 
 ## Messages
 
-Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `leave`, `admin`, `settings`, `health`.
+Script to worker: `hello`, `war`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `leave`, `admin`, `settings`, `health`.
 
 | Type | Fields |
 | --- | --- |
+| `war` | `on` (true: the page shows a war; false: it shows the chain box and no war parts). The worker decides the mode |
 | `calls` | `calls: [{ callId, caller, targetId, targetName }]` (every call on the page) |
 | `chain` | `count, timer` (seconds), `nextBonus, claimer` |
 | `targets` | `targets: [{ id, status, name, outIn }]` (name optional, used for the leaders' target dropdown; `outIn` = seconds left in hospital) |
@@ -246,7 +300,9 @@ Script to worker: `hello`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarge
 Leaders also receive `settings: { grants, positions, names }` in every state (positions and names of members logged in to Chain Queue), for the Settings screen.
 Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (available first) for the target dropdown, and `health: [{ part, by, ago }]` (page parts some member could not read).
 Leaders also receive `usage: { day, worker, durable, writes, hours[24], pacePerHour, endOfDay, resetAt, limits, prev }` for the Settings screen.
-Everyone receives `seen: { calls, targets, hosp, hits, missing }`: what the worker already knows from the page (calls as one string, enemy statuses, hospital seconds left, newest hit keys, flagged page parts).
+Everyone receives `seen: { calls, targets, hosp, hits, missing, mode, warAgo }`: what the worker already knows from the page (calls as one string, enemy statuses, hospital seconds left, newest hit keys, flagged page parts, the mode, seconds since a member last said "war is on").
+Everyone receives `mode` (`"war"` or `"chain"`). In chain mode `chain.nextBonus` is the next number from `bonusHits` and `claimer` is null.
+Leaders and Chain watchers also receive `online: [names]` for "Who's on". Enemies are not sent in chain mode.
 
 CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Listed in config as `catKeyStorage`.
 Worker to script: `config` (selectors, timings, slot rules, colors, flags), `state` (full queue), `error`.
@@ -257,11 +313,12 @@ Example state:
 ```json
 {
   "type": "state",
+  "mode": "war",
   "chain": { "count": 217, "timer": 64, "nextBonus": 250 },
   "alert": "getReady",
   "slots": [
     { "n": 218, "owner": "KiwiGuy26", "target": { "id": 4436707, "name": "OynxVale" }, "flags": [] },
-    { "n": 219, "owner": "Hashul", "target": "outside", "flags": ["autoSwitched"] },
+    { "n": 219, "owner": "Hashul", "target": "outside", "flags": [] },
     { "n": 220, "owner": null, "target": null, "flags": ["empty"] }
   ],
   "you": { "role": "watcher" }

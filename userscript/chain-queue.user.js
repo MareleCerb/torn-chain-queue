@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.7.0
-// @description  Companion to CAT Script v3: a shared chain hit queue above the faction war list. Makes zero requests to torn.com.
+// @version      0.8.0
+// @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
 // @grant        GM_xmlhttpRequest
@@ -10,6 +10,7 @@
 // @grant        GM_setValue
 // @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_setClipboard
 // @connect      torn-chain-queue.marelecerb.workers.dev
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/chain-queue.user.js
@@ -24,7 +25,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.7.0";
+  const VERSION = "0.8.0";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -289,12 +290,21 @@
       return out;
     }
 
-    // CAT's war status bar says "Termed: Yes". Null when the bar is not on the page.
-    function termed(doc, sel) {
-      const bar = doc.querySelector(sel.warStatusBar || "#cat-war-status-bar");
-      if (!bar) return null;
-      const want = String(sel.termedFlagText || "Termed: Yes").replace(/\s+/g, " ").toLowerCase();
-      return txt(bar).toLowerCase().includes(want);
+    // War signal: true when any of the war parts is on the page (CAT shows them only during a war).
+    function war(doc, sel) {
+      const list = Array.isArray(sel.warSignals) ? sel.warSignals : [];
+      return list.some((q) => {
+        try {
+          return !!doc.querySelector(q);
+        } catch {
+          return false;
+        }
+      });
+    }
+
+    // CAT's war status bar. Null when the bar is not on the page.
+    function warBar(doc, sel) {
+      return doc.querySelector(sel.warStatusBar || "#cat-war-status-bar") ? true : null;
     }
 
     // Calls as one string, same as the worker's callsKey: the script skips a calls report the worker already has.
@@ -305,7 +315,7 @@
         .join(",");
     }
 
-    return { parseCount, parseTimer, parseBonus, parseAge, parseCallState, chain, calls, targets, members, killFeed, attacks, termed, callsKey };
+    return { parseCount, parseTimer, parseBonus, parseAge, parseCallState, chain, calls, targets, members, killFeed, attacks, war, warBar, callsKey };
   })();
   /* READERS:END */
 
@@ -324,6 +334,7 @@
     seen: null, // what the readers saw last time, for the status line
     delayed: new Map(), // page facts waiting for their random delay (see share)
     health: { key: null, since: 0, sent: null }, // page parts not found (see checkHealth)
+    warOff: { since: 0, sentAt: 0 }, // page shows no war: since when, and when we last said so
 
     start() {
       if (this.running) return;
@@ -474,6 +485,7 @@
       if (this.sentKeys.size > 2000) this.sentKeys = new Set([...this.sentKeys].slice(-500));
       this.baseline = true;
 
+      const warOn = this.checkWar(doc, sel, c, now);
       this.checkHealth(doc, sel, { c, callList, tg, rows }, now);
 
       const seen = {
@@ -482,7 +494,7 @@
         enemies: tg ? tg.length : null,
         feed: kf.length,
         attacks: rows.length,
-        termed: Readers.termed(doc, sel),
+        war: warOn,
       };
       if (JSON.stringify(seen) !== JSON.stringify(this.seen)) {
         this.seen = seen;
@@ -516,23 +528,53 @@
       this.delayed.set(slot, entry);
     },
 
+    // War signal. The worker decides the mode for the whole faction; pages only say what they see.
+    // War on: say so when the worker does not know yet, and refresh it every few minutes.
+    // No war: only once the chain box shows and the war parts stayed away for a while (CAT may load late),
+    // at most once a minute, and only while the worker still thinks there is a war.
+    checkWar(doc, sel, c, now) {
+      const t = config.timings || {};
+      const on = Readers.war(doc, sel);
+      const w = this.warOff;
+      if (on) {
+        w.since = 0;
+        this.share("war", { type: "war", on: true });
+        return true;
+      }
+      if (!c) {
+        w.since = 0;
+        return false;
+      }
+      if (!w.since) w.since = now;
+      const stable = (t.healthStableSeconds || 10) * 1000;
+      const mode = lastState && lastState.seen && lastState.seen.mode;
+      if (mode === "war" && now - w.since >= stable && now - w.sentAt >= 60000) {
+        w.sentAt = now;
+        this.post("war", { type: "war", on: false });
+      }
+      return false;
+    },
+
     // Page parts the readers should find on this view. Missing for a while: tell the worker,
     // so leaders see a warning (CAT or Torn may have changed its layout).
     checkHealth(doc, sel, r, now) {
-      const view = /\/war\/chain/.test(location.hash) ? "chain" : /\/war\/rank/.test(location.hash) ? "rank" : null;
+      const view = currentView();
       if (!view) return;
+      // Chain mode (no war): no CAT parts to expect, and the player list view is not used.
+      const chainMode = workerMode() === "chain";
+      if (chainMode && view !== "chain") return;
       const missing = [];
       if (!r.c) missing.push("chain");
-      if (!sel.bonusClaimRow || !doc.querySelector(sel.bonusClaimRow)) missing.push("bonus");
+      if (!chainMode && (!sel.bonusClaimRow || !doc.querySelector(sel.bonusClaimRow))) missing.push("bonus");
       if (view === "rank") {
         if (!r.callList) missing.push("calls");
         if (!r.tg) missing.push("enemies");
         if (!Readers.members(doc, sel).length) missing.push("members");
-        if (Readers.termed(doc, sel) == null) missing.push("warBar");
+        if (Readers.warBar(doc, sel) == null) missing.push("warBar");
       } else if (!r.rows.length && r.c && r.c.count > 10) {
         missing.push("attacks");
       }
-      const key = view + ":" + missing.join(",");
+      const key = (chainMode ? "c:" : "w:") + view + ":" + missing.join(",");
       const h = this.health;
       if (key !== h.key) {
         h.key = key;
@@ -552,7 +594,7 @@
       // Flag on change only. But a part the worker has flagged that this page does have:
       // clear it right away (at most once a minute), so one odd page cannot keep a false warning up.
       const flagged = (lastState && lastState.seen && lastState.seen.missing) || [];
-      const parts = view === "rank" ? ["chain", "calls", "enemies", "members", "bonus", "warBar"] : ["chain", "bonus", "attacks"];
+      const parts = chainMode ? ["chain", "attacks"] : view === "rank" ? ["chain", "calls", "enemies", "members", "bonus", "warBar"] : ["chain", "bonus", "attacks"];
       const canClear = flagged.some((p) => parts.includes(p) && !missing.includes(p)) && now - (h.clearAt || 0) > 60000;
       if (h.sent !== key || canClear) {
         if (h.sent === key) h.clearAt = now;
@@ -633,6 +675,11 @@
       return left.length ? { ...msg, targets: left } : null;
     }
     if (kind === "hit") return msg.key && (seen.hits || []).includes(msg.key) ? null : msg;
+    if (kind === "war") {
+      if (seen.mode !== "war" || seen.warAgo == null) return msg;
+      const ago = seen.warAgo + (Date.now() - stateAt) / 1000;
+      return ago >= (t.warRefreshSeconds || 180) ? msg : null;
+    }
     return msg;
   }
 
@@ -838,6 +885,16 @@
 
   let lastState = null;
   let stateAt = 0; // when lastState arrived, for the local countdown
+
+  // "war" or "chain", as the worker decided for the whole faction. Null before the first state.
+  function workerMode() {
+    return lastState ? lastState.mode || "war" : null;
+  }
+
+  // Which faction page view is open: "rank" (player list), "chain" (chain view) or null.
+  function currentView() {
+    return /\/war\/chain/.test(location.hash) ? "chain" : /\/war\/rank/.test(location.hash) ? "rank" : null;
+  }
   function onState(st) {
     lastState = st;
     stateAt = Date.now();
@@ -944,6 +1001,14 @@
 #chain-queue .cq-uchart{display:flex;align-items:flex-end;gap:2px;height:40px;margin:8px 0 4px;border-bottom:1px solid #2A2A2A}
 #chain-queue .cq-ucol{flex:1;background:#5F4B1F;min-height:1px}
 #chain-queue .cq-ucol.cq-unow{background:#C9A84C}
+#chain-queue .cq-mode{margin-left:8px;font-weight:normal;font-size:11px;color:#A08F5A;border:1px solid #3A3326;border-radius:3px;padding:0 5px}
+#chain-queue .cq-copy{margin-top:8px}
+#chain-queue .cq-copy button{margin:0}
+#chain-queue .cq-copy input{width:100%;max-width:none;margin-top:6px;box-sizing:border-box}
+#chain-queue .cq-online{margin-top:10px;padding-top:8px;border-top:1px solid #2A2A2A}
+#chain-queue .cq-online-head{display:flex;justify-content:space-between;cursor:pointer;user-select:none}
+#chain-queue .cq-online-list{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+#chain-queue .cq-on{background:#1C1C1C;border:1px solid #2A2A2A;border-radius:3px;padding:1px 6px;font-size:12px}
 #chain-queue.cq-risk{animation:cq-risk .9s ease-in-out infinite}
 @keyframes cq-risk{0%,100%{border-color:var(--cq-risk,#e03131);box-shadow:0 0 0 2px var(--cq-risk,#e03131);background:color-mix(in srgb,var(--cq-risk,#e03131) 28%,#141414)}50%{border-color:#2A2A2A;box-shadow:none;background:#141414}}
 `;
@@ -989,11 +1054,17 @@
 
     mount() {
       // Player list view: above the war list. Chain view: above Recent attacks.
+      // Chain mode (no war): chain view only. The player list view shows the panel only during a war.
       const sel = config.selectors || {};
-      const anchor =
-        document.querySelector(sel.panelAnchor || ".faction-war") ||
-        document.querySelector(sel.panelAnchorChain || ".chain-attacks-title");
-      if (!anchor) return false;
+      const listAnchor = document.querySelector(sel.panelAnchor || ".faction-war");
+      const chainAnchor = document.querySelector(sel.panelAnchorChain || ".chain-attacks-title");
+      const warHere = Readers.war(document, sel);
+      const listOk = listAnchor && (workerMode() !== "chain" || warHere);
+      const anchor = (listOk ? listAnchor : null) || chainAnchor;
+      if (!anchor) {
+        if (this.root && this.root.parentNode) this.root.remove();
+        return false;
+      }
       if (!this.root) {
         if (!document.getElementById("chain-queue-css")) document.head.append(h("style", { id: "chain-queue-css" }, css));
         this.root = h("div", { id: "chain-queue" });
@@ -1032,12 +1103,19 @@
       const head = h(
         "div",
         { class: "cq-head", onclick: () => (store.set("collapsed", !collapsed), this.render()) },
-        h("span", {}, "Chain Queue"),
+        h("span", {}, "Chain Queue", this.modeLabel()),
         right
       );
       this.root.replaceChildren(head);
       if (!collapsed) this.root.append(h("div", { class: "cq-body" }, this.body(), this.footer()));
       checkAlerts();
+    },
+
+    // Which rules are on: a war (CAT calls, enemies) or a normal chain (Outside hits only).
+    modeLabel() {
+      const m = this.phase === "live" ? workerMode() : null;
+      if (!m) return null;
+      return h("span", { class: "cq-mode", title: m === "war" ? "War mode: CAT calls and enemy targets" : "Chain mode: no war, Outside hits only" }, m === "war" ? "⚔️ War" : "⛓️ Chain");
     },
 
     // Sound on/off for this member only. Browsers keep sound locked until the first tap on the page.
@@ -1098,9 +1176,9 @@
 
     consent() {
       const rows = [
-        ["Data storage", "Temporary: queue and hit history kept for the war only, deleted when it ends"],
+        ["Data storage", "Temporary: queue and hit history deleted after 12 h with no chain activity"],
         ["Data sharing", "Faction: visible to faction members using Chain Queue"],
-        ["Purpose of use", "Competitive advantage: chain coordination during faction wars"],
+        ["Purpose of use", "Competitive advantage: chain coordination for faction chains and wars"],
         ["Key storage and sharing", "Not stored, not shared. Used once a day to verify faction and position"],
         ["Key access level", "Public"],
       ];
@@ -1149,7 +1227,9 @@
       if (st) {
         out.push(this.chainBar(st));
         out.push(this.cards(st, you, admin));
+        out.push(this.copyBar(st));
         if (admin) out.push(this.adminBar());
+        if (Array.isArray(st.online)) out.push(this.whosOn(st.online));
       }
       if (this.flashMsg) out.push(h("div", { class: "cq-flash" }, this.flashMsg));
       // Connection and reader details: not shown to players, kept in the page for checks and tests.
@@ -1158,6 +1238,7 @@
           "div",
           { id: "cq-debug", hidden: "" },
           "Connected as " + (you.name || s.name || "?") + " (" + (ROLE_NAMES[you.role] || "Member") + "). ",
+          "Mode: " + (workerMode() || "?") + ". ",
           (st ? st.queued : 0) + " in queue. Link: " + (link.mode === "stream" ? "live stream" : "long-poll") + ". v" + VERSION + ". ",
           h("span", { id: "cq-reading" }, readingLine())
         )
@@ -1170,7 +1251,9 @@
       const c = st.chain || {};
       const bits = [h("span", {}, "Chain ", h("b", {}, c.count != null ? String(c.count) : "?"))];
       if (c.timer != null) bits.push(h("span", {}, h("span", { class: "cq-timer", "data-base": c.timer }, fmt(c.timer)), " left"));
-      if (c.nextBonus) {
+      if (c.nextBonus && st.mode === "chain") {
+        bits.push(h("span", { class: "cq-muted" }, "Next bonus " + c.nextBonus));
+      } else if (c.nextBonus) {
         bits.push(
           h("span", { class: "cq-muted" }, "Next bonus " + c.nextBonus + ": " + (c.claimer ? "claimed by " + c.claimer : "unclaimed"))
         );
@@ -1240,7 +1323,8 @@
       if (card.id) {
         const ri = regular.findIndex((c) => c.id === card.id);
         if (admin) {
-          acts.append(this.targetPicker(card));
+          // Chain mode: every target is Outside, so there is nothing to pick.
+          if (lastState && lastState.mode !== "chain") acts.append(this.targetPicker(card));
           if (ri > 0) acts.append(h("button", { title: "Move up", onclick: () => reorder(card.id, ri - 1) }, "▲"));
           if (ri >= 0 && ri < regular.length - 1) acts.append(h("button", { title: "Move down", onclick: () => reorder(card.id, ri + 1) }, "▼"));
         } else if (mine && card.target !== "outside") {
@@ -1304,6 +1388,37 @@
         act({ type: "setTarget", slotId: card.id, target });
       });
       return sel;
+    },
+
+    // Copy the queue as one line, to paste in faction chat by hand. Chain Queue never writes in the chat.
+    copyBar(st) {
+      return h(
+        "div",
+        { class: "cq-copy" },
+        h("button", { class: "cq-copy-btn", title: "Copy the queue to paste in faction chat", onclick: () => copyQueue(st) }, "📋 Copy queue"),
+        this.copyLine != null ? copyBox(this.copyLine) : null
+      );
+    },
+
+    // Full control and Chain watchers: who has the panel open right now. Can be hidden.
+    whosOn(names) {
+      const open = store.get("showOnline", true);
+      const head = h(
+        "div",
+        { class: "cq-online-head", onclick: () => (store.set("showOnline", !open), this.render()) },
+        h("b", {}, "Who's on (" + names.length + ")"),
+        h("span", { class: "cq-muted" }, open ? "hide" : "show")
+      );
+      const box = h("div", { class: "cq-online" }, head);
+      if (open) {
+        const me = ((lastState && lastState.you) || {}).name;
+        box.append(
+          names.length
+            ? h("div", { class: "cq-online-list" }, names.map((n) => h("span", { class: n === me ? "cq-on cq-mine" : "cq-on" }, n)))
+            : h("div", { class: "cq-muted" }, "Nobody has the panel open.")
+        );
+      }
+      return box;
     },
 
     // Leader and Chain watchers: add a player, clear the queue.
@@ -1566,6 +1681,58 @@
     act({ type: "admin", action: "reorder", slotId, toIndex });
   }
 
+  // "Hashul (#413), Sk8trix (#414), KiwiGuy26 (#415)": every queued card, in order.
+  function queueLine(st) {
+    return (st.slots || [])
+      .filter((c) => c.owner)
+      .map((c) => c.owner + " (#" + c.n + ")")
+      .join(", ");
+  }
+
+  // Copy with the button tap (the browser allows it then). If the device refuses,
+  // show the line selected in a box so the member can copy it by hand (long-press on Torn PDA).
+  async function copyQueue(st) {
+    const line = queueLine(st);
+    if (!line) return ui.flash("The queue is empty.");
+    let ok = false;
+    try {
+      if (typeof GM_setClipboard === "function") {
+        GM_setClipboard(line, "text");
+        ok = true;
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(line);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      ui.copyLine = null;
+      ui.flash("Queue copied. Paste it in faction chat.");
+    } else {
+      ui.copyLine = line;
+      ui.flash("Copy blocked here: select the line below and copy it.");
+    }
+  }
+
+  function copyBox(line) {
+    const input = h("input", { type: "text", class: "cq-copy-line", readonly: "" });
+    input.value = line;
+    setTimeout(() => {
+      try {
+        input.focus();
+        input.select();
+      } catch {
+        // Nothing to do.
+      }
+    }, 0);
+    input.addEventListener("blur", () => {
+      ui.copyLine = null;
+      setTimeout(() => ui.render(), 0);
+    });
+    return input;
+  }
+
   // Timer and time estimates count down locally between updates (no extra requests).
   setInterval(() => {
     if (!ui.root || !stateAt) return;
@@ -1752,7 +1919,7 @@
     if (r.enemies != null) bits.push(r.enemies + " enemies");
     if (r.attacks) bits.push(r.attacks + " recent attacks");
     bits.push(r.feed + " kill feed lines");
-    if (r.termed != null) bits.push(r.termed ? "termed war" : "not termed");
+    bits.push(r.war ? "war on page" : "no war on page");
     return "Reading: " + bits.join(", ") + ".";
   }
 

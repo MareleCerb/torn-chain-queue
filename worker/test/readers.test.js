@@ -88,8 +88,9 @@ describe("player list view (#/war/rank)", () => {
     expect(kf).toHaveLength(1);
     expect(kf[0]).toMatchObject({ tag: "STOLEN", hitter: "Sk8trix", victim: "Feistyfee", target: "LockeCole", ts: 1796468840368 });
   });
-  it("sees the termed flag", () => {
-    expect(Readers.termed(rank, sel)).toBe(true);
+  it("sees the war (war signal on)", () => {
+    expect(Readers.war(rank, sel)).toBe(true);
+    expect(Readers.warBar(rank, sel)).toBe(true);
   });
   it("has no Recent attacks here", () => {
     expect(Readers.attacks(rank, sel)).toEqual([]);
@@ -103,7 +104,10 @@ describe("chain view (#/war/chain)", () => {
   it("reports no calls and no enemies (so it never wipes the worker's list)", () => {
     expect(Readers.calls(chainView, sel)).toBe(null);
     expect(Readers.targets(chainView, sel)).toBe(null);
-    expect(Readers.termed(chainView, sel)).toBe(null);
+    expect(Readers.warBar(chainView, sel)).toBe(null);
+  });
+  it("sees the war from CAT's bonus row", () => {
+    expect(Readers.war(chainView, sel)).toBe(true);
   });
   it("reads Recent attacks: hits with numbers, failed attacks as --", () => {
     const rows = Readers.attacks(chainView, sel);
@@ -115,5 +119,19 @@ describe("chain view (#/war/chain)", () => {
     expect(lost).toHaveLength(5);
     expect(lost[0]).toMatchObject({ n: null, hitter: "NATENIGHTMARE", target: "kabab1", hitterFaction: 50424, respect: -1.76, ageSec: 33 });
     expect(rows.every((r) => r.key.includes("attackLog"))).toBe(true);
+  });
+});
+
+describe("chain view with no war (CAT shows nothing)", () => {
+  // Same saved chain view with CAT's war parts taken out. To check against a real no-war page when one is saved.
+  const html = readFileSync(new URL("../../test-e2e/fixtures/war-chain.html", import.meta.url), "utf8");
+  const doc = parseHTML(html).document;
+  for (const q of sel.warSignals) for (const el of doc.querySelectorAll(q)) el.remove();
+  it("no war signal", () => {
+    expect(Readers.war(doc, sel)).toBe(false);
+  });
+  it("still reads the chain box (no bonus) and Recent attacks", () => {
+    expect(Readers.chain(doc, sel)).toEqual({ count: 217, timer: 65 });
+    expect(Readers.attacks(doc, sel)).toHaveLength(10);
   });
 });

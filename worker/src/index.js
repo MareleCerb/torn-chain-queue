@@ -6,7 +6,7 @@
 //   POST /login    { key } -> checks faction + position once with the Torn API, returns a 24 h token
 //   GET  /stream   desktop: live state as Server-Sent Events
 //   GET  /poll     Torn PDA: waits up to ~50 s for a new state (?since=<version>)
-//   POST /send     one message from a script (calls, chain, targets, hit, join, setTarget, admin)
+//   POST /send     one message from a script (war, calls, chain, targets, hit, join, setTarget, admin)
 //
 // Rules: the API key is used once and dropped. Never stored, never logged.
 

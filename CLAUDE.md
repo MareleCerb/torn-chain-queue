@@ -4,7 +4,7 @@ Read `docs/SPEC.md` (what we build) and `docs/ROADMAP.md` (status and next step)
 
 ## Project
 
-Companion userscript to CAT Script v3 for Torn termed faction wars, plus a Cloudflare Worker that holds all the logic. Owner plays Torn (faction Ethereal Blade, ID 50424).
+Companion userscript to CAT Script v3 for Torn faction wars and normal chains (war mode and chain mode, switched on their own), plus a Cloudflare Worker that holds all the logic. Never call it a tool for one kind of war: it is for every war. Owner plays Torn (faction Ethereal Blade, ID 50424).
 
 ## Layout
 

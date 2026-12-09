@@ -3,7 +3,7 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-06.4",
+  version: "2026-12-09.1",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
@@ -39,7 +39,9 @@ export const CONFIG = {
     playerName: ".honor-text:not(.honor-text-svg)",
     factionLink: 'a[href*="step=profile"]',
     warStatusBar: "#cat-war-status-bar",
-    termedFlagText: "Termed: Yes",
+    // War signal: CAT shows these only during a war. Any of them on the page means "war is on".
+    // Plus Torn's own war list on the player list view.
+    warSignals: [".faction-war", "#cat-bonus-claim-row", "#cat-war-status-bar", ".call-button[data-call-state]", "li.enemy[data-cat-uid]"],
     killFeedLine: ".cat-kf-line",
     killFeedTag: ".cat-kf-tag",
     killFeedThief: ".cat-kf-thief",
@@ -70,7 +72,7 @@ export const CONFIG = {
     hitMatchMs: 15000, // a kill feed hit (no chain number) matches a chain hit this close in time
     afkAfterMisses: 2, // missed turns before the AFK tag
     staleChainMs: 600000, // no chain report for 10 min: resync the count without moving the queue
-    idleWipeHours: 12, // nothing reported this long: the war is over, delete queue and hits
+    idleWipeHours: 12, // nothing reported this long: delete queue and hits
     pollWaitSeconds: 50, // Torn PDA long-poll: how long one request waits for news
     streamMaxSeconds: 600, // desktop stream: reconnect after this long
     heartbeatSeconds: 20, // desktop stream: keep-alive ping
@@ -83,9 +85,15 @@ export const CONFIG = {
     resyncMinutes: 10, // scripts resend their full picture this often (and after every reconnect)
     shareJitterMs: 2000, // page facts (chain, calls, enemies, hits): wait up to this long, then send only what the worker does not know yet
     healthStableSeconds: 10, // a page part must be missing this long before leaders are warned
+    warRefreshSeconds: 180, // during a war, one member says "war is still on" this often
+    warOffSeconds: 600, // no "war is on" for this long, and a page says no war: back to chain mode
+    presenceGraceSeconds: 90, // "Who's on": a member stays listed this long after their link drops
   },
 
   slots: { min: 5, max: 10, buffer: 2 },
+
+  // Torn chain bonus hits. In chain mode (no war, no CAT) the worker marks these numbers as BONUS.
+  bonusHits: [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000],
 
   // Cloudflare free plan, per day (resets at 00:00 UTC). Shown to leaders in Settings.
   freePlan: { workerRequests: 100000, durableRequests: 100000, rowsWritten: 100000 },

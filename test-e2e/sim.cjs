@@ -7,9 +7,15 @@ const ENEMIES = 20;
 const PAGE_HTML = `<html><head></head><body>
 <div class="chain-box"><span class="chain-box-center-stat">100</span><span class="chain-box-timeleft">04:59</span></div>
 <div id="cat-bonus-claim-row">Next bonus (250): unclaimed [claim]</div>
-<div id="cat-war-status-bar">Termed: Yes</div>
+<div id="cat-war-status-bar">War: on</div>
 <div id="cat-kf"></div>
 <div class="faction-war"><ul id="ours"></ul><ul id="enemies"></ul></div>
+</body></html>`;
+
+// The chain view with no war (v0.8.0 chain mode): chain box and Recent attacks only, nothing from CAT.
+const CHAIN_PAGE_HTML = `<html><head></head><body>
+<div class="chain-box"><span class="chain-box-center-stat">100</span><span class="chain-box-timeleft">04:59</span></div>
+<div class="chain-attacks-title">Recent attacks</div><ul class="chain-attacks-list"></ul>
 </body></html>`;
 
 // Runs in each page: makes the page match the world, changing only what differs (like Torn does).
@@ -21,6 +27,7 @@ const APPLY = `window.__apply = (w) => {
   set(document.querySelector(".chain-box-center-stat"), String(w.count));
   set(document.querySelector(".chain-box-timeleft"), mmss(Math.max(0, w.timer)));
   const ours = document.getElementById("ours");
+  if (!ours) return; // chain view: only the chain box
   if (!ours.children.length) ours.innerHTML = w.members.map((n) => '<li class="your"><span class="honor-text">' + n + '</span></li>').join("");
   const ul = document.getElementById("enemies");
   if (!ul.children.length) ul.innerHTML = w.enemies.map((e) =>
@@ -103,4 +110,4 @@ function callChange() {
 }
 
 
-module.exports = { PAGE_HTML, APPLY, world, tickWorld, hit, enemyChange, callChange, pick };
+module.exports = { PAGE_HTML, CHAIN_PAGE_HTML, APPLY, world, tickWorld, hit, enemyChange, callChange, pick };

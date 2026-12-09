@@ -5,7 +5,9 @@
 // Words used here:
 // - slot: one card in the queue. Each upcoming slot maps to one future chain hit.
 // - regular slot: a slot from a CAT call, the + button or an admin add. Ordered first come, first served.
-// - bonus slot: a slot pinned to a bonus chain number (from CAT's [claim]).
+// - bonus slot: a slot pinned to a bonus chain number (from CAT's [claim], war mode only).
+// - mode: "war" while any member's page shows a war (CAT's war parts), else "chain".
+//   Chain mode: no CAT, no enemies. Every card is Outside, bonus numbers come from config.bonusHits.
 // - pending: a chain hit that already landed but we do not know who made it yet.
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
@@ -109,6 +111,8 @@ export function initialState() {
     health: {},
     alert: null,
     lastActivity: null,
+    mode: "chain",
+    warSeenAt: null,
   };
 }
 
@@ -331,16 +335,23 @@ function applyHit(state, ev, now, config) {
   return null;
 }
 
-// Page parts each view should have. A missing part may mean CAT or Torn changed its layout.
+// Page parts each view should have, per mode. A missing part may mean CAT or Torn changed its layout.
 export const HEALTH_PARTS = {
-  rank: ["chain", "calls", "enemies", "members", "bonus", "warBar"],
-  chain: ["chain", "bonus", "attacks"],
+  war: {
+    rank: ["chain", "calls", "enemies", "members", "bonus", "warBar"],
+    chain: ["chain", "bonus", "attacks"],
+  },
+  chain: {
+    chain: ["chain", "attacks"],
+  },
 };
 
 // A member's script says which parts it could not find on the page it is viewing.
 // A part stays flagged until any member reports finding it.
 function applyHealth(state, ev, player, now) {
-  const parts = HEALTH_PARTS[ev.view];
+  const parts = (HEALTH_PARTS[state.mode || "war"] || {})[ev.view];
+  // A report from the other mode's page set (sent just before a switch): ignore it quietly.
+  if (!parts && (ev.view === "rank" || ev.view === "chain")) return null;
   if (!parts || !Array.isArray(ev.missing)) return "bad_health";
   if (!state.health) state.health = {};
   const missing = new Set(ev.missing.filter((x) => parts.includes(x)));
@@ -352,6 +363,55 @@ function applyHealth(state, ev, player, now) {
     }
   }
   return null;
+}
+
+// War signal from a member's page.
+// on: CAT's war parts are on the page. War mode right away.
+// off: a page with the chain box but none of CAT's war parts (for a while).
+//   Back to chain mode only if nobody said "war is on" for warOffSeconds:
+//   one odd page (CAT slow or missing) cannot end the war for everyone.
+function applyWar(state, ev, now, config) {
+  if (typeof ev.on !== "boolean") return "bad_war";
+  if (ev.on) {
+    state.warSeenAt = now;
+    if (state.mode !== "war") state.mode = "war";
+    return null;
+  }
+  const quiet = state.warSeenAt == null || now - state.warSeenAt >= config.timings.warOffSeconds * 1000;
+  if (state.mode === "war" && quiet) enterChainMode(state);
+  return null;
+}
+
+// The war is over. Cards keep their order; enemy targets become Outside. War facts are dropped.
+function enterChainMode(state) {
+  // Keep the order players see (bonus pins sit on their number), before the pins go away.
+  const shown = displayOrder(state).map((x) => x.slot);
+  const rest = state.slots.filter((s) => !shown.includes(s));
+  const lateBonus = rest.filter((s) => s.pendingN == null).sort((x, y) => x.bonusN - y.bonusN);
+  state.slots = [...rest.filter((s) => s.pendingN != null), ...shown, ...lateBonus];
+  state.mode = "chain";
+  state.warSeenAt = null;
+  state.calls = {};
+  state.targets = {};
+  state.hospUntil = {};
+  state.enemyNames = {};
+  state.health = {};
+  state.chain.nextBonus = null;
+  state.chain.claimer = null;
+  for (const s of state.slots) {
+    if (s.pendingN != null) continue;
+    s.target = "outside";
+    s.callId = null;
+    s.graceUntil = null;
+    s.claimAt = null;
+    s.hospWait = false;
+    s.bonusN = null;
+  }
+}
+
+// Next bonus number after this chain count (chain mode), or null.
+export function nextBonusHit(count, config) {
+  return (config.bonusHits || []).find((b) => b > (count || 0)) || null;
 }
 
 // + button: join at the end with Outside. A member can hold several spots.
@@ -440,6 +500,8 @@ function applyAdmin(state, ev, player) {
       fresh.enemyNames = state.enemyNames || {};
       fresh.hospUntil = state.hospUntil || {};
       fresh.health = state.health || {};
+      fresh.mode = state.mode || "chain";
+      fresh.warSeenAt = state.warSeenAt || null;
       Object.assign(state, fresh);
       return null;
     }
@@ -542,7 +604,7 @@ function settle(state, now, config) {
 
   placeHospitalClaims(state, now, config);
 
-  // Delete after the war: nothing reported for a long time.
+  // Delete after a long silence: nothing reported for idleWipeHours (war over, or chain ended).
   if (state.lastActivity != null && now - state.lastActivity >= tm.idleWipeHours * 3600 * 1000) {
     const fresh = initialState();
     fresh.version = state.version;
@@ -589,6 +651,8 @@ function fingerprint(state) {
     state.targets,
     state.hospUntil,
     state.health,
+    state.mode,
+    state.warSeenAt,
   ]);
 }
 
@@ -634,6 +698,9 @@ export function reduce(prev, ev, ctx) {
       break;
     case "health":
       error = applyHealth(state, ev, player, now);
+      break;
+    case "war":
+      error = applyWar(state, ev, now, config);
       break;
     default:
       error = "bad_type";
@@ -706,9 +773,12 @@ export function view(state, me, now, config) {
     n += 1;
   }
 
+  const chainMode = (state.mode || "chain") === "chain";
+  const bonusHits = new Set(config.bonusHits || []);
   const cards = list.map(({ n, slot }, i) => {
     const flags = [];
-    if (n === c.nextBonus || (slot && slot.bonusN != null)) flags.push("bonus");
+    // War mode: CAT's next bonus and claimed bonus slots. Chain mode: Torn's bonus numbers.
+    if (chainMode ? bonusHits.has(n) : n === c.nextBonus || (slot && slot.bonusN != null)) flags.push("bonus");
     let card;
     if (!slot) {
       flags.push("empty");
@@ -752,11 +822,12 @@ export function view(state, me, now, config) {
     version: state.version,
     configVersion: config.version,
     asOf: now,
+    mode: chainMode ? "chain" : "war",
     chain: {
       count: c.count,
       timer: t == null ? null : Math.round(t * 10) / 10,
-      nextBonus: c.nextBonus,
-      claimer: c.claimer,
+      nextBonus: chainMode ? nextBonusHit(c.count, config) : c.nextBonus,
+      claimer: chainMode ? null : c.claimer,
     },
     alert: state.alert,
     queued,
@@ -765,7 +836,7 @@ export function view(state, me, now, config) {
     bonus: bonus ? { n: bonus.bonusN, owner: bonus.owner } : null,
     you: me ? { name: me.name, role: me.role } : null,
     // Leader and Chain watchers pick a card's target from this list (plus Outside).
-    enemies: me && isAdmin(me.role) ? enemyList(state, config) : undefined,
+    enemies: me && isAdmin(me.role) && !chainMode ? enemyList(state, config) : undefined,
     // Page parts some member could not read (Leader and Chain watchers only).
     health: me && isAdmin(me.role) ? healthList(state, now) : undefined,
     // What the worker already knows from the page, so scripts skip reports that would change nothing.
@@ -791,6 +862,9 @@ function seenSummary(state, now) {
     hosp,
     hits: (state.hitKeys || []).slice(-HIT_KEYS_SHOWN),
     missing: Object.keys(state.health || {}),
+    mode: state.mode || "chain",
+    // Seconds since a member last said "war is on" (null: never). Scripts refresh it during a war.
+    warAgo: state.warSeenAt == null ? null : Math.max(0, Math.round((now - state.warSeenAt) / 1000)),
   };
 }
 

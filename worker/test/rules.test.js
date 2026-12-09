@@ -16,6 +16,8 @@ import {
 // ---------- helpers ----------
 
 const T0 = 1_000_000_000;
+// These tests play during a war (CAT on the page). Chain mode has its own tests.
+const warRoom = () => ({ ...initialState(), mode: "war", warSeenAt: T0 });
 const KIWI = { name: "KiwiGuy26", role: "member" };
 const HASHUL = { name: "Hashul", role: "member" };
 const ROELER = { name: "RoelerNL", role: "member" };
@@ -45,7 +47,7 @@ function owners(state) {
 
 // Room with a live chain at count 217, timer 3:00.
 function liveRoom(now = T0) {
-  return apply(initialState(), { type: "chain", count: 217, timer: 180 }, now);
+  return apply(warRoom(), { type: "chain", count: 217, timer: 180 }, now);
 }
 
 // ---------- tests ----------
@@ -187,7 +189,7 @@ describe("Outside button on own card", () => {
 
 describe("bonus slot from CAT [claim]", () => {
   it("pins the bonus chain number to the claimer", () => {
-    let s = apply(initialState(), { type: "chain", count: 247, timer: 200, nextBonus: 250, claimer: "Hashul" });
+    let s = apply(warRoom(), { type: "chain", count: 247, timer: 200, nextBonus: 250, claimer: "Hashul" });
     s = apply(s, { type: "join" }, T0, KIWI);
     s = apply(s, { type: "join" }, T0, ROELER);
     s = apply(s, { type: "join" }, T0, BOSS);
@@ -204,13 +206,13 @@ describe("bonus slot from CAT [claim]", () => {
   });
 
   it("marks an empty bonus slot as bonus too", () => {
-    const s = apply(initialState(), { type: "chain", count: 248, timer: 200, nextBonus: 250, claimer: null });
+    const s = apply(warRoom(), { type: "chain", count: 248, timer: 200, nextBonus: 250, claimer: null });
     const v = view(s, null, T0, CONFIG);
     expect(v.slots.find((c) => c.n === 250).flags).toEqual(["bonus", "empty"]);
   });
 
   it("moves the bonus to a new claimer and drops it when unclaimed", () => {
-    let s = apply(initialState(), { type: "chain", count: 247, timer: 200, nextBonus: 250, claimer: "Hashul" });
+    let s = apply(warRoom(), { type: "chain", count: 247, timer: 200, nextBonus: 250, claimer: "Hashul" });
     s = apply(s, { type: "chain", count: 247, timer: 199, nextBonus: 250, claimer: "RoelerNL" });
     expect(s.slots.filter((x) => x.bonusN).map((x) => x.owner)).toEqual(["RoelerNL"]);
     s = apply(s, { type: "chain", count: 247, timer: 198, nextBonus: 250, claimer: null });
@@ -218,7 +220,7 @@ describe("bonus slot from CAT [claim]", () => {
   });
 
   it("the bonus hit uses the bonus slot, not the head of the queue", () => {
-    let s = apply(initialState(), { type: "chain", count: 249, timer: 200, nextBonus: 250, claimer: "Hashul" });
+    let s = apply(warRoom(), { type: "chain", count: 249, timer: 200, nextBonus: 250, claimer: "Hashul" });
     s = apply(s, { type: "join" }, T0, KIWI);
     s = apply(s, { type: "hit", n: 250, hitter: "Hashul" }, T0 + 1000);
     s = apply(s, { type: "chain", count: 250, timer: 300 }, T0 + 1000);
@@ -228,7 +230,7 @@ describe("bonus slot from CAT [claim]", () => {
 
 describe("bonus slot follows the claimer's CAT target", () => {
   function claimed() {
-    return apply(initialState(), { type: "chain", count: 247, timer: 200, nextBonus: 250, claimer: "Hashul" });
+    return apply(warRoom(), { type: "chain", count: 247, timer: 200, nextBonus: 250, claimer: "Hashul" });
   }
   const bonusSlot = (s) => s.slots.find((x) => x.bonusN);
 
@@ -327,7 +329,7 @@ describe("Full control by name", () => {
 
 describe("enemy list for the target dropdown", () => {
   it("admins get enemy names with statuses, available first; members do not", () => {
-    let s = initialState();
+    let s = warRoom();
     s = apply(s, {
       type: "targets",
       targets: [
@@ -343,7 +345,7 @@ describe("enemy list for the target dropdown", () => {
   });
 
   it("clear keeps enemy names and statuses", () => {
-    let s = initialState();
+    let s = warRoom();
     s = apply(s, { type: "targets", targets: [{ id: 3678388, status: "Okay", name: "LockeCole" }] });
     s = apply(s, { type: "join" });
     s = apply(s, { type: "admin", action: "clear" }, T0, BOSS);

@@ -3,7 +3,8 @@
 // Opens 20 members (10 desktop, 10 Torn PDA) on a fake war page, plays a busy war hour
 // squeezed into a few minutes, and counts every request the scripts make.
 // Usage: node test-e2e/budget.cjs userscript/chain-queue.user.js
-// Env: SIM_DESKTOP, SIM_PDA (members of each kind), SIM_MINUTES (busy phase length, real minutes).
+// Env: SIM_DESKTOP, SIM_PDA (members of each kind), SIM_MINUTES (busy phase length, real minutes),
+//      SIM_MODE=chain (no war: chain view with no CAT parts, hits only, as in a long chain outside wars).
 // Needs the fake Torn API and the local worker, like run.cjs (see README).
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
 const fs = require("fs");
@@ -16,10 +17,11 @@ const BUSY_MIN = Number(process.env.SIM_MINUTES || 6);
 const out = (...a) => console.log(...a);
 const { newPage, api } = makeHarness({ script: SCRIPT, log: () => {} });
 
-// One busy hour of a termed war, played in BUSY_MIN real minutes.
-const HOUR = { hits: 15, enemyChanges: 60, callChanges: 30 };
+const CHAIN = process.env.SIM_MODE === "chain";
+// One busy war hour, played in BUSY_MIN real minutes. Chain mode: one hour of holding the chain (a hit every 4 min).
+const HOUR = CHAIN ? { hits: 15, enemyChanges: 0, callChanges: 0 } : { hits: 15, enemyChanges: 60, callChanges: 30 };
 
-const { PAGE_HTML, APPLY, world, tickWorld, hit, enemyChange, callChange } = require("./sim.cjs");
+const { PAGE_HTML, CHAIN_PAGE_HTML, APPLY, world, tickWorld, hit, enemyChange, callChange } = require("./sim.cjs");
 
 // ---------- run ----------
 (async () => {
@@ -28,7 +30,7 @@ const { PAGE_HTML, APPLY, world, tickWorld, hit, enemyChange, callChange } = req
   out(`Opening ${DESKTOP} desktop + ${PDA} Torn PDA members...`);
   for (let i = 0; i < DESKTOP + PDA; i++) {
     const key = "M" + String(i + 1).padStart(15, "0");
-    const p = await newPage(browser, { catKey: key, pda: i >= DESKTOP, html: PAGE_HTML });
+    const p = await newPage(browser, { catKey: key, pda: i >= DESKTOP, html: CHAIN ? CHAIN_PAGE_HTML : PAGE_HTML, hash: CHAIN ? "#/war/chain" : "#/war/rank" });
     p.kind = i >= DESKTOP ? "pda" : "desktop";
     await p.addScriptTag({ content: APPLY });
     await p.evaluate((w) => window.__apply(w), world);
@@ -118,11 +120,12 @@ const { PAGE_HTML, APPLY, world, tickWorld, hit, enemyChange, callChange } = req
   const alertPolls = HOUR.hits * 3 * n.pda;
   const workerReq = sends + streams + polls + alertPolls;
   const doReq = workerReq + alarms;
-  out(`\nEstimated per busy war hour (${n.desktop} desktop + ${n.pda} PDA):`);
+  out(`\nEstimated per busy ${CHAIN ? "chain" : "war"} hour (${n.desktop} desktop + ${n.pda} PDA):`);
+  if (usage && st) out("Mode at the end: " + st.mode);
   out(`  sends ${Math.round(sends)}, streams ${streams}, long-polls ${Math.round(polls + alertPolls)}, alarms ${alarms}`);
   out(`  Worker requests:         ${Math.round(workerReq)} per hour -> ${Math.round(workerReq * 24)} per day (free plan 100,000)`);
   out(`  Durable Object requests: ${Math.round(doReq)} per hour -> ${Math.round(doReq * 24)} per day (free plan 100,000)`);
-  out(`  Hours of busy war per day before the cap: ${(100000 / doReq).toFixed(1)}`);
+  out(`  Hours of busy ${CHAIN ? "chain" : "war"} per day before the cap: ${(100000 / doReq).toFixed(1)}`);
   if (usage) out("\nWorker's own count today:", JSON.stringify(usage));
   fs.writeFileSync("/tmp/cq-budget.json", JSON.stringify({ quiet, busy, perHour: { workerReq, doReq, sends, polls, streams } }, null, 2));
   await browser.close();

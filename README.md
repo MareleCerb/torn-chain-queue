@@ -1,6 +1,6 @@
 # torn-chain-queue
 
-Chain Queue: a companion userscript to CAT Script v3 for Torn termed wars. It shows a shared, real-time chain queue above the war player list. The Cloudflare Worker holds all the rules; the userscript reads the page and draws the panel.
+Chain Queue: a companion userscript to CAT Script v3 for Torn faction wars and normal chains. It shows a shared, real-time chain queue on the faction war page (war mode) or the chain view (chain mode, outside wars). The Cloudflare Worker holds all the rules; the userscript reads the page and draws the panel.
 
 ## Docs
 
@@ -13,11 +13,11 @@ Chain Queue: a companion userscript to CAT Script v3 for Torn termed wars. It sh
 Open this link with Tampermonkey (desktop) or add it in Torn PDA's userscripts:
 https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/chain-queue.user.js
 
-Needs CAT Script v3 with your API key set. Go to your faction war page and click Accept.
+Needs CAT Script v3 with your API key set. Go to your faction war page or chain view and click Accept.
 
-## Current stage: Step 5 done (alerts), Step 6 (live termed war) next
+## Current stage: v0.8.0 done (chain mode, Copy queue, Who's on), Step 6 (live war) next
 
-- `userscript/chain-queue.user.js`: the member script (consent, login, live link, readers, queue panel, alerts, Settings).
+- `userscript/chain-queue.user.js`: the member script (consent, login, live link, readers, queue panel, alerts, Settings, Copy queue, Who's on).
 
 - `worker/src/index.js`: router (`/ping`, `/config`, `/login`, `/stream`, `/poll`, `/send`).
 - `worker/src/room.js`: war room, one SQLite Durable Object per faction.

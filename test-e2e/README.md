@@ -23,3 +23,7 @@ Section 12 replaces the browser's sound with a fake that counts every tone, so b
 - `stress.cjs`: starts and restarts its own local worker (start only the fake Torn API). Worker restart mid-war, a member's network drop, 40 fast hits. About 5 minutes.
 
 Fake keys added for section 14: `JJJJJJJJJJJJJJJJ` = Watchy (Leader) and `KKKKKKKKKKKKKKKK` = Pal (Member) of faction 95000.
+
+Section 15 (v0.8.0, chain mode): `LLLLLLLLLLLLLLLL` = Chainy (Leader), `NNNNNNNNNNNNNNNN` = Mo and `OOOOOOOOOOOOOOOO` = Pip (Members) of faction 97000. It uses the saved chain view with CAT's war parts taken out (no real no-war page saved yet).
+
+Budget test in chain mode: `SIM_MODE=chain node test-e2e/budget.cjs userscript/chain-queue.user.js` (chain view, no CAT, 15 hits per hour).
