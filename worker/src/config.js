@@ -3,7 +3,10 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-09.1",
+  version: "2026-12-09.2",
+
+  // Newest member script. "Check for updates" in Settings compares with this. Bump it with every script release.
+  latestScript: "0.9.0",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
@@ -38,10 +41,13 @@ export const CONFIG = {
     ownRow: "li.your",
     playerName: ".honor-text:not(.honor-text-svg)",
     factionLink: 'a[href*="step=profile"]',
-    warStatusBar: "#cat-war-status-bar",
-    // War signal: CAT shows these only during a war. Any of them on the page means "war is on".
-    // Plus Torn's own war list on the player list view.
-    warSignals: [".faction-war", "#cat-bonus-claim-row", "#cat-war-status-bar", ".call-button[data-call-state]", "li.enemy[data-cat-uid]"],
+    // War signal (2026-12-09 saved page). CAT shows its bonus row, calls and enemy list even with no war,
+    // so they say nothing. Torn's own war box says it: "waiting" (declared, not started) = no war yet.
+    warBox: '[class*="rankBox___"]', // Torn's war box in the war list (both views)
+    warBoxStats: '[class*="statsBox___"]', // its score part: carries the state class
+    warBoxIdle: "waiting___|finished___|ended___|over___", // state classes that mean "no war right now"
+    warStatusBar: "#cat-war-status-bar", // CAT's bar during a war ("War: on"), player list view only
+    warStatusOn: "war\\s*:?\\s*on\\b",
     killFeedLine: ".cat-kf-line",
     killFeedTag: ".cat-kf-tag",
     killFeedThief: ".cat-kf-thief",
@@ -77,7 +83,7 @@ export const CONFIG = {
     streamMaxSeconds: 600, // desktop stream: reconnect after this long
     heartbeatSeconds: 20, // desktop stream: keep-alive ping
     sessionHours: 24, // login token lifetime (the API key is checked once per day)
-    reportTimerDriftSeconds: 3, // scripts resend the timer only when it drifts this much
+    reportTimerDriftSeconds: 2, // scripts resend the timer only when it drifts this much
     readDelayMs: 250, // scripts read the page this long after it changes (one read per burst)
     killFeedMaxAgeSeconds: 60, // kill feed lines older than this are history, not news
     lostMaxAgeSeconds: 90, // failed attacks ("--" in Recent attacks) older than this are ignored
@@ -87,7 +93,7 @@ export const CONFIG = {
     healthStableSeconds: 10, // a page part must be missing this long before leaders are warned
     warRefreshSeconds: 180, // during a war, one member says "war is still on" this often
     warOffSeconds: 600, // no "war is on" for this long, and a page says no war: back to chain mode
-    presenceGraceSeconds: 90, // "Who's on": a member stays listed this long after their link drops
+    presenceGraceSeconds: 30, // "Who's on": a member stays listed this long after their link drops (Torn PDA reconnects in about 1 s)
   },
 
   slots: { min: 5, max: 10, buffer: 2 },
@@ -164,6 +170,23 @@ export const CONFIG = {
     plus: { background: "#0F0F0F", border: "1px dashed #3D3D3D", color: "#A0A0A0" },
     queueFull: { background: "#141414", border: "1px solid #3A3326", color: "#A08F5A" },
     mine: { nameColor: "#E8C96A" },
+    atRisk: { animation: "panelFlash", color: "#e03131" },
+  },
+
+  // Same card looks for members who use Torn in light mode.
+  stylesLight: {
+    normal: { background: "#FFFFFF", border: "1px solid #D6D6D6", color: "#4A4A4A" },
+    yourTurn: { animation: "flicker", border: "1px solid #B8963F", background: "#FBF3DC" },
+    bonus: { border: "2px solid #B8963F", background: "#F6ECD0" },
+    targetBusy: { border: "2px dashed #A08F5A" },
+    taken: { background: "#FFFFFF", color: "#9A9A9A" },
+    lost: { outline: "2px solid #e03131" },
+    afk: { opacity: 0.45, badge: "AFK" },
+    empty: { background: "#F7F7F7", border: "1px dashed #C8C8C8", color: "#9A9A9A" },
+    outsideNeeded: { background: "#FFFFFF", border: "1px dashed #B8963F", color: "#2A2A2A" },
+    plus: { background: "#F7F7F7", border: "1px dashed #BDBDBD", color: "#6F6F6F" },
+    queueFull: { background: "#FFFFFF", border: "1px solid #E2D3A8", color: "#8A6F2E" },
+    mine: { nameColor: "#8A6F2E" },
     atRisk: { animation: "panelFlash", color: "#e03131" },
   },
 

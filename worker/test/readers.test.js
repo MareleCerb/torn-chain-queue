@@ -32,6 +32,12 @@ describe("text parsers", () => {
     expect(Readers.parseBonus("Next bonus (500): claimed by KiwiGuy26")).toEqual({ nextBonus: 500, claimer: "KiwiGuy26" });
     expect(Readers.parseBonus("nothing here")).toBe(null);
   });
+  it("CAT's words in the bonus row are not player names", () => {
+    expect(Readers.parseBonus("Next bonus (10): Wait")).toEqual({ nextBonus: 10, claimer: null });
+    expect(Readers.parseBonus("Next bonus (10): Wait...")).toEqual({ nextBonus: 10, claimer: null });
+    expect(Readers.parseBonus("Next bonus (10): waiting for chain")).toEqual({ nextBonus: 10, claimer: null });
+    expect(Readers.parseBonus("Next bonus (25): claimed by Sk8trix")).toEqual({ nextBonus: 25, claimer: "Sk8trix" });
+  });
   it("reads Recent attacks ages", () => {
     expect(Readers.parseAge("33 s")).toBe(33);
     expect(Readers.parseAge("3 m")).toBe(180);
@@ -88,9 +94,8 @@ describe("player list view (#/war/rank)", () => {
     expect(kf).toHaveLength(1);
     expect(kf[0]).toMatchObject({ tag: "STOLEN", hitter: "Sk8trix", victim: "Feistyfee", target: "LockeCole", ts: 1796468840368 });
   });
-  it("sees the war (war signal on)", () => {
+  it("sees the war: CAT's war bar says War: on", () => {
     expect(Readers.war(rank, sel)).toBe(true);
-    expect(Readers.warBar(rank, sel)).toBe(true);
   });
   it("has no Recent attacks here", () => {
     expect(Readers.attacks(rank, sel)).toEqual([]);
@@ -104,10 +109,10 @@ describe("chain view (#/war/chain)", () => {
   it("reports no calls and no enemies (so it never wipes the worker's list)", () => {
     expect(Readers.calls(chainView, sel)).toBe(null);
     expect(Readers.targets(chainView, sel)).toBe(null);
-    expect(Readers.warBar(chainView, sel)).toBe(null);
   });
-  it("sees the war from CAT's bonus row", () => {
-    expect(Readers.war(chainView, sel)).toBe(true);
+  it("CAT's bonus row alone is not a war sign (CAT shows it with no war too)", () => {
+    // This trimmed page lost Torn's war box, so nothing here says war.
+    expect(Readers.war(chainView, sel)).toBe(false);
   });
   it("reads Recent attacks: hits with numbers, failed attacks as --", () => {
     const rows = Readers.attacks(chainView, sel);
@@ -122,16 +127,26 @@ describe("chain view (#/war/chain)", () => {
   });
 });
 
-describe("chain view with no war (CAT shows nothing)", () => {
-  // Same saved chain view with CAT's war parts taken out. To check against a real no-war page when one is saved.
-  const html = readFileSync(new URL("../../test-e2e/fixtures/war-chain.html", import.meta.url), "utf8");
+describe("chain view, war declared but not started (saved 2026-12-09)", () => {
+  // Torn's war box says "waiting" (2 days 23 h to go). CAT still shows its bonus row and filter.
+  const html = readFileSync(new URL("../../test-e2e/fixtures/prewar-chain.html", import.meta.url), "utf8");
   const doc = parseHTML(html).document;
-  for (const q of sel.warSignals) for (const el of doc.querySelectorAll(q)) el.remove();
-  it("no war signal", () => {
+  it("no war yet: the war box is waiting", () => {
+    expect(doc.querySelector(sel.warBox)).not.toBe(null);
+    expect(doc.querySelector(sel.bonusClaimRow)).not.toBe(null);
     expect(Readers.war(doc, sel)).toBe(false);
   });
-  it("still reads the chain box (no bonus) and Recent attacks", () => {
-    expect(Readers.chain(doc, sel)).toEqual({ count: 217, timer: 65 });
-    expect(Readers.attacks(doc, sel)).toHaveLength(10);
+  it("war on once the war box is no longer waiting", () => {
+    const running = parseHTML(html.replace(/waiting___/g, "active___")).document;
+    expect(Readers.war(running, sel)).toBe(true);
+  });
+  it("no war box at all: no war", () => {
+    const none = parseHTML(html).document;
+    for (const el of none.querySelectorAll(sel.warBox)) el.remove();
+    expect(Readers.war(none, sel)).toBe(false);
+  });
+  it("reads the chain box and Recent attacks", () => {
+    expect(Readers.chain(doc, sel)).toEqual({ count: 3, timer: 5, nextBonus: 10, claimer: null });
+    expect(Readers.attacks(doc, sel).length).toBeGreaterThan(0);
   });
 });

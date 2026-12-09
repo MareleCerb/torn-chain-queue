@@ -15,7 +15,7 @@ https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/ch
 
 Needs CAT Script v3 with your API key set. Go to your faction war page or chain view and click Accept.
 
-## Current stage: v0.8.0 done (chain mode, Copy queue, Who's on), Step 6 (live war) next
+## Current stage: v0.9.0 done (war detection fix, Torn timer, Settings for everyone, light mode), Step 6 (live war) next
 
 - `userscript/chain-queue.user.js`: the member script (consent, login, live link, readers, queue panel, alerts, Settings, Copy queue, Who's on).
 

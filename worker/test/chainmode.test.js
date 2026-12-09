@@ -26,7 +26,7 @@ describe("mode: chain by default, war when a page shows a war", () => {
   });
 
   it("war on: war mode right away, for everyone", () => {
-    const r = reduce(initialState(), { type: "war", on: true }, { now: T0, player: KIWI, config: CONFIG });
+    const r = reduce(initialState(), { type: "war", on: true, sig: 2 }, { now: T0, player: KIWI, config: CONFIG });
     expect(r.changed).toBe(true);
     expect(r.state.mode).toBe("war");
     expect(view(r.state, null, T0, CONFIG).seen.mode).toBe("war");
@@ -38,20 +38,20 @@ describe("mode: chain by default, war when a page shows a war", () => {
   });
 
   it("war off is ignored while someone said war is on recently", () => {
-    let s = apply(initialState(), { type: "war", on: true });
+    let s = apply(initialState(), { type: "war", on: true, sig: 2 });
     s = apply(s, { type: "war", on: false }, T0 + OFF_MS - 1000);
     expect(s.mode).toBe("war");
   });
 
   it("war off after warOffSeconds of silence: back to chain mode", () => {
-    let s = apply(initialState(), { type: "war", on: true });
+    let s = apply(initialState(), { type: "war", on: true, sig: 2 });
     s = apply(s, { type: "war", on: false }, T0 + OFF_MS);
     expect(s.mode).toBe("chain");
   });
 
   it("a war refresh keeps war mode alive", () => {
-    let s = apply(initialState(), { type: "war", on: true });
-    s = apply(s, { type: "war", on: true }, T0 + OFF_MS - 1000);
+    let s = apply(initialState(), { type: "war", on: true, sig: 2 });
+    s = apply(s, { type: "war", on: true, sig: 2 }, T0 + OFF_MS - 1000);
     s = apply(s, { type: "war", on: false }, T0 + OFF_MS + 1000);
     expect(s.mode).toBe("war");
     expect(view(s, null, T0 + OFF_MS + 1000, CONFIG).seen.warAgo).toBe(2);
@@ -62,7 +62,7 @@ describe("war starts while a chain queue exists", () => {
   it("the queue stays as is, CAT calls add behind it", () => {
     let s = apply(initialState(), { type: "chain", count: 40, timer: 200 });
     s = apply(s, { type: "join" }, T0, HASHUL);
-    s = apply(s, { type: "war", on: true });
+    s = apply(s, { type: "war", on: true, sig: 2 });
     s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
     const v = view(s, null, T0, CONFIG);
     expect(v.slots.filter((c) => c.owner).map((c) => c.owner)).toEqual(["Hashul", "KiwiGuy26"]);
@@ -72,7 +72,7 @@ describe("war starts while a chain queue exists", () => {
 
 describe("war ends", () => {
   function warQueue() {
-    let s = apply(initialState(), { type: "war", on: true });
+    let s = apply(initialState(), { type: "war", on: true, sig: 2 });
     s = apply(s, { type: "chain", count: 247, timer: 200, nextBonus: 250, claimer: "Hashul" });
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", name: "OynxVale", outIn: 900 }] });
     s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
@@ -140,7 +140,7 @@ describe("chain mode page warning", () => {
   });
 
   it("switching to chain mode clears war warnings", () => {
-    let s = apply(initialState(), { type: "war", on: true });
+    let s = apply(initialState(), { type: "war", on: true, sig: 2 });
     s = apply(s, { type: "health", view: "rank", missing: ["calls"] });
     s = apply(s, { type: "war", on: false }, T0 + OFF_MS);
     expect(s.health).toEqual({});
@@ -149,7 +149,7 @@ describe("chain mode page warning", () => {
 
 describe("clear keeps the mode", () => {
   it("Clear queue during a war stays in war mode", () => {
-    let s = apply(initialState(), { type: "war", on: true });
+    let s = apply(initialState(), { type: "war", on: true, sig: 2 });
     s = apply(s, { type: "join" });
     s = apply(s, { type: "admin", action: "clear" }, T0, WATCHER);
     expect(s.mode).toBe("war");

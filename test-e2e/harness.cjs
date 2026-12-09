@@ -3,7 +3,7 @@
 // Every request a page makes is counted in page.reqs (path -> count), for the budget test.
 const LOCAL = "http://127.0.0.1:8787";
 const WORKER = "https://torn-chain-queue.marelecerb.workers.dev";
-const PAGE = `<html><head></head><body><div id="top">Torn</div><div class="faction-war">ENEMY LIST</div></body></html>`;
+const PAGE = `<html><head></head><body><div id="top">Torn</div><div id="cat-war-status-bar"><span>War:</span> <span>on</span></div><div class="faction-war">ENEMY LIST</div></body></html>`;
 
 function makeHarness({ script, log }) {
   const SCRIPT = script;
@@ -104,6 +104,8 @@ function makeHarness({ script, log }) {
       for (const ac of Object.values(aborts)) ac.abort();
     };
     page.goOnline = () => { page.offline = false; };
+    // Closing the tab ends its requests, like a real browser.
+    page.on("close", () => { for (const ac of Object.values(aborts)) ac.abort(); });
     await page.route("https://www.torn.com/**", (route) => route.fulfill({ contentType: "text/html", body: html || PAGE }));
     await page.addInitScript(SHIM(catKey, pda) + (audio ? FAKE_AUDIO : ""));
     await page.goto("https://www.torn.com/factions.php?step=your&type=1" + (hash || "#/war/rank"));

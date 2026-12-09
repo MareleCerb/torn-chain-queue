@@ -81,7 +81,8 @@ export function timerNow(chain, now) {
 export function alertFor(chain, now, config) {
   if (!chain.count) return null;
   const t = timerNow(chain, now);
-  if (t == null) return null;
+  // Timer at 0: the chain is over. No alarm, the queue waits for the next chain.
+  if (t == null || t <= 0) return null;
   if (t <= config.timings.alarmAt) return "atRisk";
   if (t <= config.timings.flickerAt) return "getReady";
   return null;
@@ -239,8 +240,17 @@ function applyChain(state, ev, now, config) {
     }
   }
 
-  if ("nextBonus" in ev) applyBonus(state, cleanInt(ev.nextBonus, 1, 1e6), cleanName(ev.claimer));
+  if ("nextBonus" in ev) applyBonus(state, cleanInt(ev.nextBonus, 1, 1e6), cleanClaimer(ev.claimer));
   return null;
+}
+
+// Words CAT can show in the bonus row that are not player names.
+const NOT_A_CLAIMER = /^(wait|waiting|unclaimed|claimed|claim|unclaim|none|nobody|loading|pending|soon|you|me|na|n-a)$/i;
+
+// A claimer name from the bonus row, or null if it is one of CAT's words.
+export function cleanClaimer(v) {
+  const name = cleanName(v);
+  return name && !NOT_A_CLAIMER.test(name) ? name : null;
 }
 
 // Bonus claimed with CAT's [claim]: pin that chain number to the claimer.
@@ -338,7 +348,7 @@ function applyHit(state, ev, now, config) {
 // Page parts each view should have, per mode. A missing part may mean CAT or Torn changed its layout.
 export const HEALTH_PARTS = {
   war: {
-    rank: ["chain", "calls", "enemies", "members", "bonus", "warBar"],
+    rank: ["chain", "calls", "enemies", "members", "bonus"],
     chain: ["chain", "bonus", "attacks"],
   },
   chain: {
@@ -372,6 +382,9 @@ function applyHealth(state, ev, player, now) {
 //   one odd page (CAT slow or missing) cannot end the war for everyone.
 function applyWar(state, ev, now, config) {
   if (typeof ev.on !== "boolean") return "bad_war";
+  // Scripts before v0.9.0 took CAT's bonus row for a war sign (CAT shows it with no war too).
+  // Their "war on" is ignored. Newer scripts read Torn's war box and send sig 2.
+  if (ev.on && ev.sig !== 2) return null;
   if (ev.on) {
     state.warSeenAt = now;
     if (state.mode !== "war") state.mode = "war";
@@ -774,6 +787,8 @@ export function view(state, me, now, config) {
   }
 
   const chainMode = (state.mode || "chain") === "chain";
+  // No chain running (count 0, or the timer ran out): the queue waits. No timers, no alarms.
+  const standby = !c.count || t == null || t <= 0;
   const bonusHits = new Set(config.bonusHits || []);
   const cards = list.map(({ n, slot }, i) => {
     const flags = [];
@@ -810,7 +825,7 @@ export function view(state, me, now, config) {
     }
     // Nobody ready for the next hit: anyone can take it with an outside hit.
     if (i === 0 && (!slot || flags.includes("afk"))) flags.push("outsideNeeded");
-    if (!full && t != null) {
+    if (!full && !standby) {
       card.eta = Math.round(Math.max(0, t - tm.attackAt) + i * (tm.chainResetSeconds - tm.attackAt));
     }
     return card;
@@ -828,6 +843,7 @@ export function view(state, me, now, config) {
       timer: t == null ? null : Math.round(t * 10) / 10,
       nextBonus: chainMode ? nextBonusHit(c.count, config) : c.nextBonus,
       claimer: chainMode ? null : c.claimer,
+      standby,
     },
     alert: state.alert,
     queued,

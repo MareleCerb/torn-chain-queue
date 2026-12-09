@@ -27,3 +27,7 @@ Fake keys added for section 14: `JJJJJJJJJJJJJJJJ` = Watchy (Leader) and `KKKKKK
 Section 15 (v0.8.0, chain mode): `LLLLLLLLLLLLLLLL` = Chainy (Leader), `NNNNNNNNNNNNNNNN` = Mo and `OOOOOOOOOOOOOOOO` = Pip (Members) of faction 97000. It uses the saved chain view with CAT's war parts taken out (no real no-war page saved yet).
 
 Budget test in chain mode: `SIM_MODE=chain node test-e2e/budget.cjs userscript/chain-queue.user.js` (chain view, no CAT, 15 hits per hour).
+
+Section 16 (v0.9.0): `PPPPPPPPPPPPPPPP` = Lumi (Leader) of faction 98000. It uses `fixtures/prewar-chain.html`, the chain view saved on 2026-12-09 (war declared, Torn's war box "waiting", chain 3, CAT's bonus row shown with no war): war detection, chain under 10, chain over, Torn's timer, light mode, Settings.
+
+The default fake page carries CAT's "War: on" bar, so it counts as a war page (CAT's bonus row and Torn's member list are no longer war signs).

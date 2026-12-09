@@ -159,14 +159,59 @@ export class WarRoom extends DurableObject {
     return [...names].sort((a, b) => a.localeCompare(b));
   }
 
+  // Names with a link open right now.
+  openNames() {
+    const open = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        const a = ws.deserializeAttachment();
+        if (a && a.name) open.add(a.name);
+      } catch {
+        // Closed socket.
+      }
+    }
+    return open;
+  }
+
+  // "Who's on": a link closed. Torn PDA closes and reopens every ~50 s, so first wait 3 s:
+  // a member who reopened is still on. Anyone else is checked again when their grace is over,
+  // then Full control and Chain watchers get the new list. Timers in memory only (no storage writes).
+  checkPresenceLater() {
+    if (this.presenceSoon) return;
+    this.presenceSoon = setTimeout(() => {
+      this.presenceSoon = null;
+      const open = this.openNames();
+      const gone = [...this.seenAt.keys()].some((n) => !open.has(n));
+      if (!gone || this.presenceTimer) return;
+      this.presenceTimer = setTimeout(() => {
+        this.presenceTimer = null;
+        const now = Date.now();
+        const list = this.online(now);
+        if (list.join(",") !== this.onlineKey) this.broadcast(now, true);
+        // Someone still inside their grace: look again.
+        if (list.some((n) => !this.openNames().has(n))) this.checkPresenceLater();
+      }, CONFIG.timings.presenceGraceSeconds * 1000 + 1000);
+    }, 3000);
+  }
+
   // State for one member. Leaders also get what the Settings screen needs.
   viewFor(who, now) {
     const me = { ...who, role: roleFor(who, this.grants, CONFIG) };
     const v = view(this.state, me, now, CONFIG);
-    if (isAdmin(me.role)) v.online = this.online(now);
+    if (isAdmin(me.role)) {
+      v.online = this.online(now);
+      this.onlineKey = v.online.join(",");
+    }
     if (me.role === "leader") {
       v.usage = usageView(this.usage, now, CONFIG.freePlan);
       const rows = this.sql.exec("SELECT DISTINCT name, position FROM sessions WHERE exp > ?", now).toArray();
+      // Everyone who logged in during the last 24 h (a login lasts 24 h), newest first.
+      const byName = new Map();
+      for (const r of this.sql.exec("SELECT name, exp FROM sessions WHERE exp > ?", now).toArray()) {
+        const at = r.exp - CONFIG.timings.sessionHours * 3600 * 1000;
+        if (!byName.has(r.name) || byName.get(r.name) < at) byName.set(r.name, at);
+      }
+      v.users = [...byName].map(([name, at]) => ({ name, ago: Math.max(0, Math.round((now - at) / 1000)) })).sort((a, b) => a.ago - b.ago);
       v.settings = {
         grants: this.grants,
         positions: [...new Set(rows.map((r) => r.position).filter(Boolean))].sort(),
@@ -270,6 +315,7 @@ export class WarRoom extends DurableObject {
     } catch {
       // No attachment.
     }
+    this.checkPresenceLater();
     try {
       ws.close(code === 1005 ? 1000 : code, "bye");
     } catch {

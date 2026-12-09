@@ -28,15 +28,17 @@ CAT allows only one active call per member, so Call gives at most one spot. Extr
 
 Hospital check (claims only): a member who calls a target in hospital joins at the end like everyone. Each turn is about 4 min (turn of card i = time until the timer reaches 1:00, plus 4 min per card before it). If the target is still in hospital when that turn comes, the next ready player who joins goes ahead of the card, again and again, until its turn comes after the target is out. Not enough players behind it: the card stays last. The card shows "hospitalized, out in 12:30". A card moved by hand (arrows, drag) stays where it was put. Waiting cards keep their own order.
 
-## Modes (v0.8.0)
+## Modes (v0.8.0, war signal v0.9.0)
 
 - The worker decides the mode for the whole faction, so every member sees the same queue.
-- War signal: CAT shows its war parts only during a war. Any of `warSignals` on a member's page (Torn's war list `.faction-war`, CAT's bonus row, war status bar, Call buttons, enemy rows) = war on. The script says so (`war { on: true }`) and refreshes it every 3 min (`warRefreshSeconds`) while the page shows it.
+- War signal (v0.9.0): CAT shows its bonus row, Call buttons, enemy list and filter even with no war, so they say nothing (the saved page of 2026-12-09 proved it). War on = CAT's war bar says "War: on" (player list view), or Torn's own war box (`warBox`, both views) is on the page and its state is not "waiting" (declared, not started) or over (`warBoxIdle`). The script says so (`war { on: true, sig: 2 }`) and refreshes it every 3 min (`warRefreshSeconds`) while the page shows it. A "war on" without `sig: 2` (scripts before v0.9.0) is ignored.
+- The "waiting" state is checked on a real page. The look of a running war and of a finished war is to confirm on war day; a fix is a worker config change (`warBox`, `warBoxStats`, `warBoxIdle`, `warStatusOn`), no reinstall.
 - No war: a page with the chain box and none of the war parts for 10 s says `war { on: false }` (at most once a minute, only while the worker is in war mode). The worker goes back to chain mode only if nobody said "war is on" for 10 min (`warOffSeconds`), so one odd page (CAT slow or missing) cannot end a war.
 - War starts while a chain queue exists: the queue stays as is. CAT calls add cards behind it.
 - War ends: cards keep the order players saw. Enemy targets become Outside. CAT bonus pins, calls, enemy statuses and page warnings are dropped.
 - New room or after the 12 h wipe: chain mode.
-- Header shows the mode: "⚔️ War" or "⛓️ Chain".
+- The mode is not shown to players (for them it is the same queue). Full control sees it in Settings: "Mode: War (detected automatically)" or "Normal chain, no war (detected automatically)". Show only, no manual switch.
+- Chain mode wording: hits are just hits. "+ Take a spot", "Hit needed: anyone can take it", no "on Outside" on cards.
 
 | | War mode | Chain mode |
 | --- | --- | --- |
@@ -57,26 +59,35 @@ Hospital check (claims only): a member who calls a target in hospital joins at t
 
 ## Who's on (v0.8.0)
 
-- Full control and Chain watchers only. Own section under the queue, "Who's on (N)", with show/hide (saved per member).
-- "On" = has the faction war or chain view open with Chain Queue live. A member stays listed 90 s after their link drops (`presenceGraceSeconds`), so Torn PDA's long-poll gaps do not flicker.
-- A new member coming on is pushed to Full control and Chain watchers right away. A member leaving shows on the next update.
-- Counted in the worker's memory only (no storage writes).
+- Full control and Chain watchers only. "Who's on" and "Settings" are one toggle row right under the header (like CAT's kill feed switches): each one on or off. Both on: Who's on first, then Settings. Who's on is saved per member.
+- "On" = has the faction war or chain view open with Chain Queue live. A member stays listed 30 s after their link drops (`presenceGraceSeconds`; Torn PDA reopens in about 1 s).
+- A member coming on is pushed right away. A member leaving is pushed once the grace is over (v0.9.0): after a link closes, the worker waits 3 s (a Torn PDA member reopens in that time), then checks again when the grace ends and tells Full control and Chain watchers. Timers in memory only.
+- Full control also sees "Used in the last 24 h": everyone who logged in during the last 24 h (a login lasts 24 h), with how long ago. Read from the sessions table, no extra writes.
+- Counted in the worker's memory only (no storage writes). Cloudflare's own logs show requests, never names: the worker never logs names.
 
 ## Order and control
 
 - First come, first served. No cap, nobody is ever blocked.
-- Leader and Co-leader: full control, and the only ones who open Settings.
+- Leader and Co-leader: full control, and the only ones with admin Settings.
 - Full control by name: Leader/Co-leader (and anyone with Full control) can give any player the same powers as a Leader, Settings included. Hashul has it by default in Ethereal Blade, as if a leader had added him, so a leader can remove him.
-- Chain watchers: same queue powers (reorder, add, remove, change any card's target via dropdown of enemy members + Outside), no Settings.
-- Settings: Full control and Chain watchers, both by player name (comma separated). Position groups are no longer used. Sound test buttons (Test beep, Test alarm) that play on that device, even when muted. Server usage today (see "Free plan budget").
+- Chain watchers: same queue powers (reorder, add, remove, change any card's target via dropdown of enemy members + Outside), no admin Settings.
+- Settings (v0.9.0): everyone has the button. In order:
+  1. Your settings (everyone, saved on that device): "Activate sound" checkbox (same as the speaker button), two sliders from 0:00 to 5:00: "Beep starts at" (default 1:10) and "Alarm at" (default 0:30). Then the Sound test: Test beep, Test alarm (no time labels), play even when muted.
+  2. Admin settings (Full control only): Full control and Chain watchers by player name (comma separated), Save. Mode (show only). Server usage today (see "Free plan budget").
+  3. Footer, for everyone: "Chain Queue Script vX.X [Check for updates]" and under it "built by Hashul [4514625] @ The Great Stag". Check for updates asks the worker for `latestScript` (one request) and shows "You have the latest version." or "Version X is out. Install the update" (link to the raw GitHub script; on Torn PDA: update it in PDA's userscript settings).
 
 ## Timing per slot
 
 | Chain timer | What happens |
 | --- | --- |
-| 1:10 | Next card flickers for everyone. Its owner hears a beep every 10 s until the hit or 0:30. "Outside hit needed": everyone hears the beep |
+| 1:10 (each member's "Beep starts at") | Next card flickers. Its owner hears a beep every 10 s until the hit or the alarm. "Hit needed": everyone hears the beep |
 | 1:00 | Slot owner starts the attack |
-| 0:30 | No hit detected: whole panel flashes red (even collapsed) and everyone hears one alarm. Beeps stop. Anyone hits now |
+| 0:30 (each member's "Alarm at") | No hit detected: whole panel flashes red (even collapsed) and one alarm. Beeps stop. Anyone hits now |
+| 0:00, or chain count 0 | Chain over. Standby: no timer, no estimates, no flicker, no alarm, red flash stops. Cards stay for the next chain |
+
+The two alert times are per member (v0.9.0): each member's own sliders move both the sound and the look on their screen.
+
+The timer on the panel is Torn's own chain box timer, read from the page every second (v0.9.0), so it matches Torn to the second. Time estimates follow it. The worker's numbers are only a backup when the chain box is not on the page. Chain reports wait 0 to 2 s before they are sent (`shareJitterMs`): the timer is corrected for that wait before sending.
 
 Sound is on by default. Each member mutes with the speaker button in the panel header (saved for that member only). Browsers keep sound locked until the first tap on the page: Accept counts, and any tap or key on Torn unlocks it. While locked, the header shows "tap to enable sound". The flicker and the red flash work without sound.
 
@@ -94,16 +105,20 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Called target goes to hospital or travels later | Card keeps its place and its target, with a warning tag ("hospitalized, out in 12:30", "target abroad", "target traveling", "target in jail") |
 | Member calls a target in hospital | Hospital check (see Joining and leaving) |
 | Member calls a target abroad, traveling or in jail | Card keeps the target, with a warning tag. A Chain watcher can change it |
-| Next slot has nobody ready | "Outside hit needed" card that anyone can take |
+| Next slot has nobody ready | "Outside hit needed" card that anyone can take ("Hit needed" outside a war) |
 
 ## Panel display
 
 - War mode: above `.faction-war` on `#/war/rank` and above "Recent attacks" on `#/war/chain`, in every war. Chain mode: chain view only. Click the header to collapse/expand, like CAT's Filter and Kill feed sections.
+- Look (v0.9.0): slim bars in the shape of CAT's FILTER and kill feed bars (small ▶ arrow, small uppercase title, count on the right, see-through dark gradient, thin border), in our gold instead of CAT's green.
+- Light mode (v0.9.0): Torn in light mode (no `dark-mode` class on the page) gets a light panel and light card colors (`stylesLight` in config). It switches by itself.
+- Chain under 10 (v0.9.0): the panel starts closed. One tap opens it until the page reloads. From 10 it stays as the member left it.
 - Fewer than 10 queued: show `min(max(queued + 2, 5), 10)` cards, the rest as empty slots.
 - 10 or more queued: show every card + a "Queue full" card. Past 10, no per-slot time estimates, just watch the timer.
 - The + button stays visible when the queue is full. Nobody is ever blocked.
-- Settings button (Leader, Co-leader, Full control) at the top, right under the header.
-- Top line: chain count, timer (counts down locally between updates), next bonus (and its claimer in war mode).
+- Toggle row (Who's on, Settings) at the top, right under the header.
+- Top line: chain count, timer (Torn's own timer), next bonus (and its claimer in war mode). No chain running: "No chain running. Spots are kept for the next chain."
+- Bonus claimer: only one plain player name counts. CAT's words ("Wait" and the like) are not names (v0.9.0 fix of "claimed by Wait").
 - Each card: chain number, owner (yours in gold, "(you)"), target (profile link) or Outside, badges, time estimate.
 - Members: on their own cards, "Outside" (when on an enemy) and remove. Nothing on other cards.
 - Leader, Full control and Chain watchers: on every card, a target dropdown (Outside + enemies, unavailable ones marked), up/down arrows, remove. Drag and drop on desktop. "Add to queue" by player name, "Clear queue".
@@ -126,8 +141,8 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Target busy (replaces auto-switch) | No switch to Outside anymore, no SWITCHED tag. Card keeps its target and place with a warning tag (hospital with time left, abroad, traveling, jail) |
 | Chain watchers | By name only. Position checkboxes removed |
 | Connection details | Hidden from players ("Connected as", "in queue", "Reading") |
-| Footer | "Chain Queue Script vX.X built by Hashul [4514625] @ The Great Stag" |
-| Sound test | Test beep and Test alarm buttons in Settings |
+| Footer (2026-12-09, replaces) | Bottom of Settings: "Chain Queue Script vX.X [Check for updates]", then "built by Hashul [4514625] @ The Great Stag" |
+| Sound test (2026-12-09, replaces) | Second option of Settings, after "Activate sound" + sliders. Buttons without time labels |
 | Delete own card | Any member can delete their own cards. Leader/Co-leader/Chain watchers can delete any card |
 | Bonus slot target | Follows the claimer's current CAT call target (Outside when no call), until someone sets it by hand |
 | Torn PDA wait | Long-poll waits 50 s per request (`pollWaitSeconds` in config if it ever needs lowering) |
@@ -149,7 +164,17 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Who's on (2026-12-09) | Own section, can be hidden. Full control and Chain watchers only |
 | Copy queue (2026-12-09) | One line, names and hit numbers only. Button for everyone. Copy only: no writing in the chat, no auto-send (Torn rules) |
 | Roles in chain mode (2026-12-09) | Same roles as in wars |
-| Mode switch details (2026-12-09) | War starts: queue stays. War ends: enemy targets become Outside, order kept. Mode label in the header |
+| Mode switch details (2026-12-09) | War starts: queue stays. War ends: enemy targets become Outside, order kept |
+| War detection (2026-12-09 evening) | Torn's war box decides: "waiting" = no war yet. CAT's bonus row is not a war sign |
+| Mode display (2026-12-09 evening) | No label for players. Full control sees it in Settings, before Server usage. Show only, no manual switch |
+| Chain dies (2026-12-09 evening) | Timer 0 or count 0: standby, alarms stop, cards kept for the next chain |
+| Chain under 10 (2026-12-09 evening) | Panel closed by default |
+| Wording outside war (2026-12-09 evening) | "Hits", never "outside hits" |
+| Settings for everyone (2026-12-09 evening) | Members and Chain watchers see their own settings only. Full control also sees admin settings |
+| Who's on + Settings (2026-12-09 evening) | One toggle row, each on or off, Who's on shown first |
+| Users list (2026-12-09 evening) | Full control sees everyone who used Chain Queue in the last 24 h, under Who's on |
+| Look (2026-12-09 evening) | CAT-style bars in our gold. Light version when Torn is in light mode |
+| Page warning wording (2026-12-09 evening) | No "watch the chain timer yourself". CAT's war status bar is no longer checked |
 | Shifts (2026-12-09) | Idea on hold: members sign up for time blocks. Not built |
 | Chain goal (2026-12-09) | Not wanted |
 
@@ -208,7 +233,7 @@ Saved pages: player list view (`#/war/rank`) and chain view (`#/war/chain`), bot
 | Enemy status | class of `.status` in the row: `okay`, `hospital`, `traveling`, `abroad`, `jail`, `federal` (the text shows a countdown or a country, so we read the class) | `hospital` shows 00:18:45 | Player list view |
 | Our members | `li.your`, name in `.honor-text:not(.honor-text-svg)` | Hashul | Player list view |
 | War status bar (CAT) | `#cat-war-status-bar` (presence only) | | Player list view |
-| War signal | any of `warSignals`: `.faction-war`, `#cat-bonus-claim-row`, `#cat-war-status-bar`, `.call-button[data-call-state]`, `li.enemy[data-cat-uid]` | | Both views |
+| War signal | Torn's war box `[class*="rankBox___"]`, state class on `[class*="statsBox___"]` (`waiting___` = not started), or CAT's `#cat-war-status-bar` saying "War: on" | The Kingsmen vs Ethereal Blade, waiting, 2:23:05:08 | Both views (CAT bar: player list) |
 | Kill feed (CAT users only) | `.cat-kf-line` with `.cat-kf-tag`, `.cat-kf-thief`, `.cat-kf-victim`, `.cat-kf-target`, time in `.cat-kf-ago[data-ts]` (ms) | STOLEN, Sk8trix | Both views |
 | Recent attacks | `.chain-attacks-list li`: `.attack-number` (`#217` or `--`), `.left-player` (hitter, faction in the `step=profile&ID=` link), `.right-player` (target), `.respect .value`, `.time` (`33 s`, `3 m`), `.link a` (attack log, used as the row key) | #217 KiwiGuy26 to AdvanceEPIC +4.05 | Chain view only |
 
@@ -230,7 +255,7 @@ Hit detection layers (merged by the worker, deduplicated by chain number):
 - The connection and reader details ("Connected as ...", "Reading: chain 398, 5 calls, 20 enemies, ...") are kept in a hidden block in the panel (`#cq-debug`) for the tests. Players do not see them.
 - Page facts (`chain`, `calls`, `targets`, `hit`) wait a random 0 to 2 s, then go out only if the last state's `seen` says the worker does not have them yet (see "Free plan budget").
 - Full picture resent after a new connection: each desktop stream (every 10 min), the first long-poll after an error. Not after every long-poll.
-- Page health: on each view the script checks the parts it should find (war mode, rank: chain box, Call buttons, enemy list, our members, bonus row, war status bar; war mode, chain: chain box, bonus row, Recent attacks once the chain is past 10; chain mode, chain: chain box, Recent attacks). A part missing for 10 s (`healthStableSeconds`) is reported once (`health` message). A member whose page has a part the worker flagged clears it right away (at most once a minute). Flagging only happens when a member's own page changes.
+- Page health: on each view the script checks the parts it should find (war mode, rank: chain box, Call buttons, enemy list, our members, bonus row; war mode, chain: chain box, bonus row, Recent attacks once the chain is past 10; chain mode, chain: chain box, Recent attacks). A part missing for 10 s (`healthStableSeconds`) is reported once (`health` message). A member whose page has a part the worker flagged clears it right away (at most once a minute). Flagging only happens when a member's own page changes.
 - Hospital rows also send `outIn` (seconds left, from the countdown text). Sent again only when the status changes or the countdown jumps 30 s or more (revive, new hit).
 - War signal: read on every page change (`war`, see "Modes"). Shown in the hidden status line ("war on page").
 - Chain mode: page health checks only the chain box and Recent attacks on the chain view. No checks on the player list view.
@@ -246,6 +271,7 @@ Measured with the budget test (`test-e2e/budget.cjs`): 20 members (10 desktop, 1
 | v0.6.0 | about 27,800 | 3.6 |
 | v0.7.0 | about 3,000 | 33 (a full day of busy war fits) |
 | v0.8.0 | about 3,100 (war refresh adds a few sends) | 32 |
+| v0.9.0 | about 3,400 (timer drift threshold 2 s instead of 3 s) | 29 (a full day of busy war fits) |
 
 Chain mode (v0.8.0, `SIM_MODE=chain`): 20 members on the chain view, 15 hits per hour (holding the chain). About 1,600 requests per hour, about 38,000 for a full day of chain holding. A 24 h chain fits with room to spare.
 
@@ -261,7 +287,7 @@ The room counts its own usage per UTC day (in memory, saved every 30 s or 25 cou
 ## Look
 
 - Colors: The Great Stag palette (Obsidian, Carbon, Graphite, Ash neutrals; Bone and Mist text; Gold accent used sparingly). Full list in `CONFIG.palette`.
-- Footer on the panel: "Chain Queue Script vX.X built by Hashul [4514625] @ The Great Stag". Name and ID link to https://www.torn.com/profiles.php?XID=4514625, "The Great Stag" links to https://www.thegreatstag.com/.
+- Footer at the bottom of Settings: "Chain Queue Script vX.X [Check for updates]", then "built by Hashul [4514625] @ The Great Stag". Name and ID link to https://www.torn.com/profiles.php?XID=4514625, "The Great Stag" links to https://www.thegreatstag.com/.
 
 ## Endpoints (worker)
 
@@ -290,7 +316,7 @@ Script to worker: `hello`, `war`, `calls`, `chain`, `targets`, `hit`, `join`, `s
 | `chain` | `count, timer` (seconds), `nextBonus, claimer` |
 | `targets` | `targets: [{ id, status, name, outIn }]` (name optional, used for the leaders' target dropdown; `outIn` = seconds left in hospital) |
 | `hit` | `n` (chain number or null), `hitter, target, result` (`"hit"` or `"lost"`), `key` (the kill feed line or attack log link it came from; repeats are dropped) |
-| `health` | `view` (`"rank"` or `"chain"`), `missing` (page parts not found: `chain`, `calls`, `enemies`, `members`, `bonus`, `warBar`, `attacks`) |
+| `health` | `view` (`"rank"` or `"chain"`), `missing` (page parts not found: `chain`, `calls`, `enemies`, `members`, `bonus`, `attacks`) |
 | `join` | none (Outside by default) |
 | `setTarget` | `slotId, target` (`"outside"` or `{ id, name }`) |
 | `leave` | `slotId` (own card, or any card for admins) |
@@ -302,7 +328,7 @@ Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (a
 Leaders also receive `usage: { day, worker, durable, writes, hours[24], pacePerHour, endOfDay, resetAt, limits, prev }` for the Settings screen.
 Everyone receives `seen: { calls, targets, hosp, hits, missing, mode, warAgo }`: what the worker already knows from the page (calls as one string, enemy statuses, hospital seconds left, newest hit keys, flagged page parts, the mode, seconds since a member last said "war is on").
 Everyone receives `mode` (`"war"` or `"chain"`). In chain mode `chain.nextBonus` is the next number from `bonusHits` and `claimer` is null.
-Leaders and Chain watchers also receive `online: [names]` for "Who's on". Enemies are not sent in chain mode.
+Leaders and Chain watchers also receive `online: [names]` for "Who's on". Full control also receives `users: [{ name, ago }]` (logged in during the last 24 h). `chain.standby` is true when no chain is running. Enemies are not sent in chain mode.
 
 CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Listed in config as `catKeyStorage`.
 Worker to script: `config` (selectors, timings, slot rules, colors, flags), `state` (full queue), `error`.

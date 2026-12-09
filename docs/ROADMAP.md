@@ -113,13 +113,30 @@ Conclusions:
 - [x] Code, tests and docs speak of wars in general: the script is for every war.
 - [x] Config `2026-12-09.1`: `warSignals`, `warRefreshSeconds`, `warOffSeconds`, `presenceGraceSeconds`, `bonusHits`.
 - [x] Tests: 133 unit tests (new `chainmode.test.js`), browser test section 15 (chain mode, bonus, copy, Who's on, war switch), budget test in chain mode (`SIM_MODE=chain`).
-- [ ] In game: open the chain view outside a war. Check the panel shows "⛓️ Chain" and reads the chain box and Recent attacks. Save the page (Ctrl+S) when possible, so the tests can use a real no-war page.
+- [x] In game: chain view outside a war saved (2026-12-09, war declared and waiting). It showed CAT's bonus row with no war: fixed in v0.9.0.
 - [ ] In game: Copy queue on desktop and on Torn PDA.
+
+## v0.9.0: owner feedback round (DONE 2026-12-09)
+
+- [x] War signal: Torn's war box ("waiting" = not started) or CAT's "War: on" bar. CAT's bonus row, calls and enemy list no longer count (CAT shows them with no war). Old scripts' "war on" ignored (`sig: 2`).
+- [x] CAT's war status bar no longer checked. Page warning wording calmer.
+- [x] Bonus claimer: CAT words ("Wait") are not names (script and worker).
+- [x] Timer: the panel copies Torn's chain timer every second. Chain reports corrected for their send wait. Drift threshold 2 s.
+- [x] Chain under 10: panel closed by default. Chain over (timer 0 or count 0): standby, no timers, alarms stop, cards kept.
+- [x] Outside a war: "hits", never "outside hits".
+- [x] Who's on and Settings in one toggle row. Who's on pushes leaves (30 s grace). "Used in the last 24 h" for Full control.
+- [x] Settings for everyone: Activate sound, beep and alarm sliders (0 to 5 min), Sound test. Admin part: Full control, Chain watchers (new text), Mode (show only), Server usage. Footer with Check for updates at the bottom.
+- [x] Mode label removed from the header.
+- [x] CAT-style bars in gold. Light version when Torn is in light mode.
+- [x] Config `2026-12-09.2`: `latestScript`, `warBox`, `warBoxStats`, `warBoxIdle`, `warStatusOn`, `stylesLight`, `presenceGraceSeconds` 30, `reportTimerDriftSeconds` 2.
+- [x] Tests: 144 unit tests (new `v090.test.js`, pre-war page fixture `prewar-chain.html`), 159 browser checks (new section 16).
+- [ ] War day: check the war box when the war runs (switch to War) and after it ends (back to normal chain). Fix in config if Torn draws it differently.
+- [ ] In game: light mode look, sliders on Torn PDA.
 
 ## Step 6: live war
 
 - [ ] Before the war: try chain mode on a normal faction chain (free practice of the queue and alerts).
-- [ ] Whole faction on v0.8.0, one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check the header switches to "⚔️ War" when the war starts. Collect feedback.
+- [ ] Whole faction on v0.9.0 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
 
 ## Ideas on hold
 

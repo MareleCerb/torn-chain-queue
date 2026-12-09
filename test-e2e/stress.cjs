@@ -45,9 +45,11 @@ function stopWorker() {
 }
 
 // ---------- helpers ----------
+// The chain count as the worker sees it: the first card is the next hit (#count + 1).
+// (The "Chain N" line copies Torn's page, so it would not show whether the worker caught up.)
 const panelCount = (p) => p.evaluate(() => {
-  const b = document.querySelector("#chain-queue .cq-bar b");
-  return b ? Number(b.textContent) : null;
+  const n = document.querySelector('#chain-queue .cq-card[data-i="0"] .cq-num');
+  return n ? Number(n.textContent.replace("#", "")) - 1 : null;
 });
 const queued = (p) => p.evaluate(() => {
   const m = ((document.querySelector("#cq-debug") || {}).textContent || "").match(/(\d+) in queue/);

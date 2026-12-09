@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.8.0
+// @version      0.9.0
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -25,7 +25,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.8.0";
+  const VERSION = "0.9.0";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -111,6 +111,7 @@
   const Readers = (() => {
     const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
     const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
+    const NOT_A_CLAIMER = /^(wait|waiting|unclaimed|claimed|claim|unclaim|none|nobody|loading|pending|soon|na|n-a)$/i;
 
     function parseCount(s) {
       const d = String(s == null ? "" : s).replace(/[^0-9]/g, "");
@@ -133,8 +134,9 @@
       let claimer = null;
       if (rest && !/^unclaimed\b/i.test(rest)) {
         rest = rest.replace(/^(claimed\s+by|claimed|by)\s*:?\s*/i, "");
-        const nm = rest.match(/[A-Za-z0-9_-]{1,32}/);
-        claimer = nm ? nm[0] : null;
+        // Only one plain player name counts. CAT can show words like "Wait" here.
+        const nm = rest.match(/^[A-Za-z0-9_-]{1,32}$/);
+        claimer = nm && !NOT_A_CLAIMER.test(nm[0]) ? nm[0] : null;
       }
       return { nextBonus: parseCount(m[1]), claimer };
     }
@@ -290,21 +292,27 @@
       return out;
     }
 
-    // War signal: true when any of the war parts is on the page (CAT shows them only during a war).
+    // War signal. CAT shows its bonus row, calls and enemy list even with no war, so they say nothing.
+    // War on: CAT's war bar says "War: on", or Torn's war box is there and not "waiting" (declared,
+    // not started yet) or over. No war box: no war.
     function war(doc, sel) {
-      const list = Array.isArray(sel.warSignals) ? sel.warSignals : [];
-      return list.some((q) => {
+      const re = (src, flags) => {
         try {
-          return !!doc.querySelector(q);
+          return src ? new RegExp(src, flags) : null;
         } catch {
-          return false;
+          return null;
         }
-      });
-    }
-
-    // CAT's war status bar. Null when the bar is not on the page.
-    function warBar(doc, sel) {
-      return doc.querySelector(sel.warStatusBar || "#cat-war-status-bar") ? true : null;
+      };
+      const bar = sel.warStatusBar ? doc.querySelector(sel.warStatusBar) : null;
+      const on = re(sel.warStatusOn, "i");
+      if (bar && on && on.test(txt(bar))) return true;
+      if (!sel.warBox) return false;
+      const idle = re(sel.warBoxIdle, "");
+      for (const box of doc.querySelectorAll(sel.warBox)) {
+        const part = (sel.warBoxStats && box.querySelector(sel.warBoxStats)) || box;
+        if (!idle || !idle.test(part.getAttribute("class") || "")) return true;
+      }
+      return false;
     }
 
     // Calls as one string, same as the worker's callsKey: the script skips a calls report the worker already has.
@@ -315,7 +323,7 @@
         .join(",");
     }
 
-    return { parseCount, parseTimer, parseBonus, parseAge, parseCallState, chain, calls, targets, members, killFeed, attacks, war, warBar, callsKey };
+    return { parseCount, parseTimer, parseBonus, parseAge, parseCallState, chain, calls, targets, members, killFeed, attacks, war, callsKey };
   })();
   /* READERS:END */
 
@@ -408,7 +416,7 @@
           !L || c.count !== L.count || c.nextBonus !== L.nextBonus || c.claimer !== L.claimer || Math.abs(c.timer - expected) >= drift;
         if (changed) {
           this.last.chain = { ...c, at: now };
-          const msg = { type: "chain", count: c.count, timer: c.timer };
+          const msg = { type: "chain", count: c.count, timer: c.timer, readAt: now };
           if ("nextBonus" in c) {
             msg.nextBonus = c.nextBonus;
             msg.claimer = c.claimer && /^(you|me)$/i.test(c.claimer) ? session.name || null : c.claimer;
@@ -522,7 +530,7 @@
       entry.timer = setTimeout(() => {
         this.delayed.delete(slot);
         if (!this.running) return;
-        const left = unknownToWorker(kind, entry.msg);
+        const left = unknownToWorker(kind, withTimerNow(entry.msg));
         if (left) this.post(kind, left);
       }, Math.random() * jitter);
       this.delayed.set(slot, entry);
@@ -538,7 +546,7 @@
       const w = this.warOff;
       if (on) {
         w.since = 0;
-        this.share("war", { type: "war", on: true });
+        this.share("war", { type: "war", on: true, sig: 2 });
         return true;
       }
       if (!c) {
@@ -550,7 +558,7 @@
       const mode = lastState && lastState.seen && lastState.seen.mode;
       if (mode === "war" && now - w.since >= stable && now - w.sentAt >= 60000) {
         w.sentAt = now;
-        this.post("war", { type: "war", on: false });
+        this.post("war", { type: "war", on: false, sig: 2 });
       }
       return false;
     },
@@ -570,7 +578,6 @@
         if (!r.callList) missing.push("calls");
         if (!r.tg) missing.push("enemies");
         if (!Readers.members(doc, sel).length) missing.push("members");
-        if (Readers.warBar(doc, sel) == null) missing.push("warBar");
       } else if (!r.rows.length && r.c && r.c.count > 10) {
         missing.push("attacks");
       }
@@ -594,7 +601,7 @@
       // Flag on change only. But a part the worker has flagged that this page does have:
       // clear it right away (at most once a minute), so one odd page cannot keep a false warning up.
       const flagged = (lastState && lastState.seen && lastState.seen.missing) || [];
-      const parts = chainMode ? ["chain", "attacks"] : view === "rank" ? ["chain", "calls", "enemies", "members", "bonus", "warBar"] : ["chain", "bonus", "attacks"];
+      const parts = chainMode ? ["chain", "attacks"] : view === "rank" ? ["chain", "calls", "enemies", "members", "bonus"] : ["chain", "bonus", "attacks"];
       const canClear = flagged.some((p) => parts.includes(p) && !missing.includes(p)) && now - (h.clearAt || 0) > 60000;
       if (h.sent !== key || canClear) {
         if (h.sent === key) h.clearAt = now;
@@ -605,6 +612,7 @@
 
     // Queue one message. A newer chain, calls or targets message replaces an older one not sent yet.
     post(kind, msg) {
+      msg = withTimerNow(msg);
       if (kind === "chain" || kind === "calls") this.outbox = this.outbox.filter((m) => m.kind !== kind);
       if (kind === "targets") {
         const old = this.outbox.find((m) => m.kind === "targets");
@@ -645,6 +653,14 @@
       }
     },
   };
+
+  // A chain report waited before it was sent. The worker stamps the time it gets it,
+  // so the timer goes out as it is now, not as it was when the page was read.
+  function withTimerNow(msg) {
+    if (msg.type !== "chain" || msg.readAt == null) return msg;
+    const { readAt, ...rest } = msg;
+    return { ...rest, timer: Math.max(0, Math.round((msg.timer - (Date.now() - readAt) / 1000) * 10) / 10) };
+  }
 
   // The part of a page-fact message the worker does not know yet (null: it knows it all already).
   // Compares with the last state, which carries a short summary of what the worker knows (`seen`).
@@ -933,84 +949,111 @@
   }
 
   // The Great Stag palette: neutrals first, gold kept for the main action and small accents.
+  // Slim bars in the style of CAT's FILTER and kill feed bars, in our gold.
+  // Colors are variables: Torn's light mode (no "dark-mode" class on the page) swaps them.
   const css = `
-#chain-queue{margin:8px 0;background:#141414;color:#B5B5B5;border:1px solid #2A2A2A;border-left:2px solid #C9A84C;border-radius:6px;font:13px Arial,sans-serif}
-#chain-queue .cq-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;font-weight:bold;user-select:none;color:#F5F5F5;background:#0F0F0F;border-radius:6px}
-#chain-queue .cq-head:hover{background:#181818}
-#chain-queue .cq-body{padding:4px 12px 10px}
-#chain-queue b{color:#E8E8E8}
+#chain-queue{--cq-bg:linear-gradient(to bottom,rgba(60,60,60,.55),rgba(30,30,30,.55));--cq-base:#1E1E1E;--cq-line:rgba(255,255,255,.10);--cq-line2:rgba(255,255,255,.07);--cq-sec:rgba(0,0,0,.22);--cq-text:#B5B5B5;--cq-strong:#E8E8E8;--cq-max:#F5F5F5;--cq-muted:#8A8A8A;--cq-faint:#6F6F6F;--cq-card:#171717;--cq-field:#0F0F0F;--cq-btn:#1C1C1C;--cq-btn-h:#2C2C2C;--cq-btn-line:#3D3D3D;--cq-gold:#C9A84C;--cq-gold-text:#E8C96A;--cq-gold-deep:#8A6F2E;--cq-tint:rgba(201,168,76,.16);--cq-warn-bg:#3A3326;--cq-warn-line:#A08F5A;--cq-chev:#888;--cq-track:rgba(255,255,255,.15)}
+#chain-queue.cq-light{--cq-bg:linear-gradient(to bottom,#FFFFFF,#F1F1F1);--cq-base:#FFFFFF;--cq-line:rgba(0,0,0,.14);--cq-line2:rgba(0,0,0,.07);--cq-sec:rgba(0,0,0,.03);--cq-text:#4A4A4A;--cq-strong:#2A2A2A;--cq-max:#111111;--cq-muted:#6F6F6F;--cq-faint:#8F8F8F;--cq-card:#FFFFFF;--cq-field:#FFFFFF;--cq-btn:#F4F4F4;--cq-btn-h:#E9E9E9;--cq-btn-line:#C8C8C8;--cq-gold:#B8963F;--cq-gold-text:#8A6F2E;--cq-gold-deep:#8A6F2E;--cq-tint:rgba(184,150,63,.15);--cq-warn-bg:#F6ECD0;--cq-warn-line:#C9A84C;--cq-chev:#999;--cq-track:rgba(0,0,0,.15)}
+#chain-queue{margin:6px 0;background:var(--cq-bg);color:var(--cq-text);border:1px solid var(--cq-line);border-left:2px solid var(--cq-gold);border-radius:4px;font:12px Inter,"Segoe UI",-apple-system,Arial,sans-serif;overflow:hidden}
+#chain-queue *{box-sizing:border-box}
+#chain-queue .cq-head{display:flex;align-items:center;gap:8px;padding:7px 10px;min-height:30px;cursor:pointer;user-select:none}
+#chain-queue .cq-chev{font-size:8px;color:var(--cq-chev);transition:transform .15s;flex:0 0 auto}
+#chain-queue.cq-open .cq-chev{transform:rotate(90deg)}
+#chain-queue .cq-title{font-size:10px;color:var(--cq-gold);text-transform:uppercase;letter-spacing:.6px;font-weight:600;white-space:nowrap}
+#chain-queue .cq-count{font-size:11px;color:var(--cq-muted);font-family:Monaco,Menlo,monospace;white-space:nowrap}
+#chain-queue .cq-headr{margin-left:auto;display:flex;align-items:center;gap:8px}
+#chain-queue .cq-body{padding:8px 10px 10px;border-top:1px solid var(--cq-line2)}
+#chain-queue b{color:var(--cq-strong)}
 #chain-queue table{border-collapse:collapse;margin:8px 0;width:100%}
-#chain-queue td{border:1px solid #2A2A2A;padding:4px 8px;vertical-align:top;color:#B5B5B5;background:#171717;font:13px Arial,sans-serif}
-#chain-queue td:first-child{color:#A0A0A0;width:38%}
-#chain-queue button{background:#1C1C1C;color:#E8E8E8;border:1px solid #3D3D3D;border-radius:4px;padding:5px 12px;margin:4px 6px 0 0;cursor:pointer}
-#chain-queue button:hover{background:#2C2C2C}
-#chain-queue button.cq-main{background:#C9A84C;color:#0D0D0D;border-color:#B8963F;font-weight:bold}
+#chain-queue td{border:1px solid var(--cq-line);padding:4px 8px;vertical-align:top;color:var(--cq-text);background:var(--cq-card);font-size:12px}
+#chain-queue td:first-child{color:var(--cq-muted);width:38%}
+#chain-queue button{background:var(--cq-btn);color:var(--cq-strong);border:1px solid var(--cq-btn-line);border-radius:3px;padding:4px 10px;margin:4px 6px 0 0;cursor:pointer;font:inherit}
+#chain-queue button:hover{background:var(--cq-btn-h)}
+#chain-queue button.cq-main{background:var(--cq-gold);color:#0D0D0D;border-color:var(--cq-gold-deep);font-weight:bold}
 #chain-queue button.cq-main:hover{background:#E8C96A}
-#chain-queue button.cq-main:active{background:#8A6F2E}
-#chain-queue .cq-muted{color:#8A8A8A;font-size:12px}
-#chain-queue .cq-err{color:#E8C96A}
-#chain-queue label{display:block;margin:3px 0;color:#B5B5B5}
-#chain-queue input[type=checkbox]{accent-color:#C9A84C}
-#chain-queue textarea{width:100%;min-height:48px;background:#0F0F0F;color:#DCDCDC;border:1px solid #3D3D3D;border-radius:4px}
-#chain-queue .cq-bar{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;margin:4px 0 8px;color:#DCDCDC}
-#chain-queue .cq-timer{font-variant-numeric:tabular-nums;color:#F5F5F5;font-weight:bold}
-#chain-queue .cq-cards{display:flex;flex-direction:column;gap:6px}
-#chain-queue .cq-card{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:5px;background:#171717;border:1px solid #2A2A2A;flex-wrap:wrap;min-height:30px;color:#B5B5B5}
+#chain-queue .cq-muted{color:var(--cq-muted);font-size:11px}
+#chain-queue .cq-err{color:var(--cq-gold-text)}
+#chain-queue label{display:flex;align-items:center;gap:6px;margin:3px 0;color:var(--cq-text);cursor:pointer}
+#chain-queue input[type=checkbox]{accent-color:var(--cq-gold);margin:0}
+#chain-queue textarea{width:100%;min-height:44px;background:var(--cq-field);color:var(--cq-strong);border:1px solid var(--cq-btn-line);border-radius:3px;font:inherit;padding:4px 6px}
+#chain-queue select,#chain-queue input[type=text]{background:var(--cq-field);color:var(--cq-strong);border:1px solid var(--cq-btn-line);border-radius:3px;padding:3px 6px;max-width:180px;font:inherit}
+#chain-queue .cq-toggles{margin:0 0 8px}
+#chain-queue .cq-seg{display:inline-flex;border:1px solid var(--cq-btn-line);border-radius:3px;overflow:hidden}
+#chain-queue .cq-seg span{font-size:10px;color:var(--cq-text);padding:3px 9px;cursor:pointer;user-select:none;white-space:nowrap;text-transform:uppercase;letter-spacing:.5px}
+#chain-queue .cq-seg span+span{border-left:1px solid var(--cq-line)}
+#chain-queue .cq-seg span:hover{color:var(--cq-strong)}
+#chain-queue .cq-seg span.cq-on{background:var(--cq-tint);color:var(--cq-gold-text)}
+#chain-queue .cq-seg .cq-n{margin-left:4px;color:var(--cq-muted);font-family:Monaco,Menlo,monospace}
+#chain-queue .cq-seg span.cq-on .cq-n{color:var(--cq-gold-text)}
+#chain-queue .cq-sec{background:var(--cq-sec);border:1px solid var(--cq-line2);border-radius:4px;padding:8px 10px;margin:0 0 8px}
+#chain-queue .cq-sec-title{font-size:10px;color:var(--cq-muted);text-transform:uppercase;letter-spacing:.6px;font-weight:600;margin:0 0 6px}
+#chain-queue .cq-sec-title.cq-gap{margin-top:12px;padding-top:10px;border-top:1px solid var(--cq-line2)}
+#chain-queue .cq-opt{margin:0 0 10px}
+#chain-queue .cq-opt-name{font-weight:bold;color:var(--cq-strong);display:block;margin:0 0 2px}
+#chain-queue .cq-range{display:flex;align-items:center;gap:8px;margin:6px 0 0}
+#chain-queue .cq-range span:first-child{flex:0 0 96px}
+#chain-queue .cq-range b{flex:0 0 38px;text-align:right;font-family:Monaco,Menlo,monospace;font-weight:normal;color:var(--cq-gold-text)}
+#chain-queue input[type=range]{flex:1 1 auto;min-width:80px;-webkit-appearance:none;appearance:none;background:transparent;height:18px;margin:0}
+#chain-queue input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:var(--cq-track)}
+#chain-queue input[type=range]::-moz-range-track{height:3px;border-radius:2px;background:var(--cq-track)}
+#chain-queue input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:12px;height:12px;border-radius:50%;background:var(--cq-gold);border:1px solid rgba(0,0,0,.45);cursor:grab;margin-top:-5px;box-shadow:0 1px 2px rgba(0,0,0,.5)}
+#chain-queue input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--cq-gold);border:1px solid rgba(0,0,0,.45);cursor:grab}
+#chain-queue .cq-bar{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;margin:0 0 8px;color:var(--cq-strong)}
+#chain-queue .cq-timer{font-variant-numeric:tabular-nums;color:var(--cq-max);font-weight:bold}
+#chain-queue .cq-cards{display:flex;flex-direction:column;gap:5px}
+#chain-queue .cq-card{display:flex;align-items:center;gap:10px;padding:5px 10px;border-radius:4px;background:var(--cq-card);border:1px solid var(--cq-line);flex-wrap:wrap;min-height:30px;color:var(--cq-text)}
 #chain-queue .cq-card[draggable=true]{cursor:grab}
-#chain-queue .cq-card.cq-over{box-shadow:inset 0 2px 0 #C9A84C}
-#chain-queue .cq-n{font-weight:bold;color:#DCDCDC;min-width:44px;font-variant-numeric:tabular-nums}
+#chain-queue .cq-card.cq-over{box-shadow:inset 0 2px 0 var(--cq-gold)}
+#chain-queue .cq-num{font-weight:bold;color:var(--cq-strong);min-width:44px;font-variant-numeric:tabular-nums}
 #chain-queue .cq-who{flex:1 1 170px;min-width:0}
-#chain-queue .cq-owner{color:#E8E8E8;font-weight:bold}
-#chain-queue .cq-mine{color:#E8C96A}
-#chain-queue .cq-tgt{color:#A0A0A0}
-#chain-queue .cq-tgt a{color:#DCDCDC;text-decoration:none}
-#chain-queue .cq-tgt a:hover{color:#E8C96A;text-decoration:underline}
-#chain-queue .cq-badge{display:inline-block;font-size:10px;line-height:14px;padding:0 5px;margin-left:6px;border-radius:3px;background:#242424;color:#DCDCDC;border:1px solid #3D3D3D;text-transform:uppercase;letter-spacing:.4px}
-#chain-queue .cq-badge.cq-warn{background:#3A3326;color:#E8C96A;border-color:#A08F5A;text-transform:none;letter-spacing:0}
-#chain-queue .cq-badge.cq-gold{background:#3A3326;color:#F2D98A;border-color:#8A6F2E}
-#chain-queue .cq-eta{color:#8A8A8A;font-size:12px;font-variant-numeric:tabular-nums}
+#chain-queue .cq-owner{color:var(--cq-strong);font-weight:bold}
+#chain-queue .cq-mine{color:var(--cq-gold-text)}
+#chain-queue .cq-tgt{color:var(--cq-muted)}
+#chain-queue .cq-tgt a{color:var(--cq-strong);text-decoration:none}
+#chain-queue .cq-tgt a:hover{color:var(--cq-gold-text);text-decoration:underline}
+#chain-queue .cq-badge{display:inline-block;font-size:9px;font-weight:700;line-height:14px;padding:0 5px;margin-left:6px;border-radius:3px;background:var(--cq-btn);color:var(--cq-strong);border:1px solid var(--cq-btn-line);text-transform:uppercase;letter-spacing:.4px}
+#chain-queue .cq-badge.cq-warn{background:var(--cq-warn-bg);color:var(--cq-gold-text);border-color:var(--cq-warn-line);text-transform:none;letter-spacing:0;font-weight:normal;font-size:10px}
+#chain-queue .cq-badge.cq-gold{background:var(--cq-warn-bg);color:var(--cq-gold-text);border-color:var(--cq-gold-deep)}
+#chain-queue .cq-eta{color:var(--cq-muted);font-size:11px;font-variant-numeric:tabular-nums}
 #chain-queue .cq-acts{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 #chain-queue .cq-acts button{margin:0;padding:2px 8px}
-#chain-queue select,#chain-queue input[type=text]{background:#0F0F0F;color:#DCDCDC;border:1px solid #3D3D3D;border-radius:4px;padding:3px 6px;max-width:180px}
-#chain-queue button.cq-armed{background:#5F4B1F;border-color:#C9A84C;color:#F2D98A}
+#chain-queue button.cq-armed{background:var(--cq-warn-bg);border-color:var(--cq-gold);color:var(--cq-gold-text)}
 #chain-queue .cq-plus{cursor:pointer;justify-content:center}
-#chain-queue .cq-plus:hover{border-color:#C9A84C !important;color:#E8C96A !important}
-#chain-queue .cq-full{justify-content:center;font-size:12px}
+#chain-queue .cq-plus:hover{border-color:var(--cq-gold) !important;color:var(--cq-gold-text) !important}
+#chain-queue .cq-full{justify-content:center;font-size:11px}
 #chain-queue .cq-admin{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
 #chain-queue .cq-admin button{margin:0}
-#chain-queue .cq-flash{color:#E8C96A;font-size:12px;margin-top:6px}
-#chain-queue .cq-meta{margin-top:10px}
-#chain-queue .cq-settings{margin:2px 0 10px;padding:8px 0;border-top:1px solid #2A2A2A;border-bottom:1px solid #2A2A2A}
-#chain-queue button.cq-settings-btn{margin:2px 0 8px}
-#chain-queue .cq-foot{margin-top:10px;padding-top:6px;border-top:1px solid #242424;color:#6F6F6F;font-size:11px}
-#chain-queue .cq-foot a{color:#A08F5A;text-decoration:none}
-#chain-queue .cq-foot a:hover{color:#C9A84C;text-decoration:underline}
-#chain-queue .cq-headr{display:flex;align-items:center;gap:8px;font-weight:normal}
-#chain-queue .cq-head button.cq-sound{margin:0;padding:1px 7px;font-size:13px;line-height:18px}
-#chain-queue .cq-hint{color:#E8C96A;font-size:11px;cursor:pointer}
+#chain-queue .cq-flash{color:var(--cq-gold-text);font-size:11px;margin-top:6px}
+#chain-queue .cq-headr button.cq-sound{margin:0;padding:0 6px;font-size:12px;line-height:18px}
+#chain-queue .cq-hint{color:var(--cq-gold-text);font-size:10px;cursor:pointer}
 #chain-queue .cq-card.cq-turn{animation:cq-flicker .8s ease-in-out infinite}
-@keyframes cq-flicker{0%,100%{border-color:var(--cq-turn-border,#C9A84C);background:var(--cq-turn-bg,#232323);box-shadow:0 0 10px var(--cq-turn-border,#C9A84C)}50%{border-color:#2A2A2A;box-shadow:none}}
-#chain-queue .cq-health{background:#3A3326;border:1px solid #A08F5A;color:#E8E8E8;padding:6px 8px;margin:6px 0;border-radius:4px}
-#chain-queue .cq-usage{border-top:1px solid #2A2A2A;border-bottom:1px solid #2A2A2A;margin:10px 0;padding:8px 0}
+@keyframes cq-flicker{0%,100%{border-color:var(--cq-turn-border,#C9A84C);background:var(--cq-turn-bg,#232323);box-shadow:0 0 10px var(--cq-turn-border,#C9A84C)}50%{border-color:var(--cq-line);box-shadow:none}}
+#chain-queue .cq-health{background:var(--cq-warn-bg);border:1px solid var(--cq-warn-line);color:var(--cq-strong);padding:6px 8px;margin:0 0 8px;border-radius:4px;font-size:11px}
+#chain-queue .cq-usage{margin:0}
 #chain-queue .cq-urow{margin:6px 0}
 #chain-queue .cq-ulabel{display:flex;justify-content:space-between;gap:8px}
-#chain-queue .cq-ubar{height:6px;background:#202020;border-radius:3px;overflow:hidden;margin-top:2px}
-#chain-queue .cq-ufill{height:100%;background:#C9A84C}
+#chain-queue .cq-ubar{height:5px;background:var(--cq-track);border-radius:3px;overflow:hidden;margin-top:2px}
+#chain-queue .cq-ufill{height:100%;background:var(--cq-gold)}
 #chain-queue .cq-ufill.cq-uwarn{background:#E8C96A}
-#chain-queue .cq-uwarn-text{color:#E8C96A}
-#chain-queue .cq-uchart{display:flex;align-items:flex-end;gap:2px;height:40px;margin:8px 0 4px;border-bottom:1px solid #2A2A2A}
-#chain-queue .cq-ucol{flex:1;background:#5F4B1F;min-height:1px}
-#chain-queue .cq-ucol.cq-unow{background:#C9A84C}
-#chain-queue .cq-mode{margin-left:8px;font-weight:normal;font-size:11px;color:#A08F5A;border:1px solid #3A3326;border-radius:3px;padding:0 5px}
+#chain-queue .cq-uwarn-text{color:var(--cq-gold-text)}
+#chain-queue .cq-uchart{display:flex;align-items:flex-end;gap:2px;height:40px;margin:8px 0 4px;border-bottom:1px solid var(--cq-line)}
+#chain-queue .cq-ucol{flex:1;background:var(--cq-gold-deep);opacity:.6;min-height:1px}
+#chain-queue .cq-ucol.cq-unow{background:var(--cq-gold);opacity:1}
 #chain-queue .cq-copy{margin-top:8px}
 #chain-queue .cq-copy button{margin:0}
-#chain-queue .cq-copy input{width:100%;max-width:none;margin-top:6px;box-sizing:border-box}
-#chain-queue .cq-online{margin-top:10px;padding-top:8px;border-top:1px solid #2A2A2A}
-#chain-queue .cq-online-head{display:flex;justify-content:space-between;cursor:pointer;user-select:none}
-#chain-queue .cq-online-list{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
-#chain-queue .cq-on{background:#1C1C1C;border:1px solid #2A2A2A;border-radius:3px;padding:1px 6px;font-size:12px}
+#chain-queue .cq-copy input{width:100%;max-width:none;margin-top:6px}
+#chain-queue .cq-online-list{display:flex;flex-wrap:wrap;gap:4px}
+#chain-queue .cq-chip{background:var(--cq-card);border:1px solid var(--cq-line);border-radius:3px;padding:1px 6px;font-size:11px}
+#chain-queue .cq-chip i{font-style:normal;color:var(--cq-muted);margin-left:4px}
+#chain-queue .cq-foot{margin:12px 0 0;padding:10px 0 2px;border-top:1px solid var(--cq-line2);text-align:center;font-size:11px;line-height:1.8;color:var(--cq-faint)}
+#chain-queue .cq-ver{color:var(--cq-strong);font-weight:600;letter-spacing:.3px}
+#chain-queue .cq-foot a{color:var(--cq-gold-text);text-decoration:none}
+#chain-queue .cq-foot a:hover{text-decoration:underline}
+#chain-queue button.cq-link{background:none;border:none;padding:0;margin:0 0 0 6px;color:var(--cq-gold-text);cursor:pointer;font:inherit}
+#chain-queue button.cq-link:hover{background:none;text-decoration:underline}
+#chain-queue .cq-upd{color:var(--cq-text)}
 #chain-queue.cq-risk{animation:cq-risk .9s ease-in-out infinite}
-@keyframes cq-risk{0%,100%{border-color:var(--cq-risk,#e03131);box-shadow:0 0 0 2px var(--cq-risk,#e03131);background:color-mix(in srgb,var(--cq-risk,#e03131) 28%,#141414)}50%{border-color:#2A2A2A;box-shadow:none;background:#141414}}
+@keyframes cq-risk{0%,100%{border-color:var(--cq-risk,#e03131);box-shadow:0 0 0 2px var(--cq-risk,#e03131);background:color-mix(in srgb,var(--cq-risk,#e03131) 28%,var(--cq-base))}50%{border-color:var(--cq-line);box-shadow:none;background:var(--cq-base)}}
 `;
 
   const ERRORS = {
@@ -1042,15 +1085,96 @@
     enemies: "the enemy list",
     members: "our member list",
     bonus: "CAT's bonus row",
-    warBar: "CAT's war status bar",
     attacks: "Recent attacks",
   };
+
+  // Where members get the script. Hardcoded (same as @downloadURL), never taken from the worker.
+  const INSTALL_URL = "https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/chain-queue.user.js";
+
+  // Torn's light mode: the page has no "dark-mode" class.
+  function lightMode() {
+    return !!document.body && !document.body.classList.contains("dark-mode");
+  }
+
+  // Chain count and timer right now. Torn's own chain box when it is on the page (same second as Torn),
+  // else the worker's last numbers, counted down here. standby: no chain running (count 0 or timer out).
+  function liveChain(st) {
+    const sel = config.selectors || {};
+    let count = null;
+    let timer = null;
+    const page = sel.chainCount ? Readers.chain(document, sel) : null;
+    if (page) {
+      count = page.count;
+      timer = page.timer;
+    } else if (st && st.chain) {
+      count = st.chain.count;
+      timer = st.chain.timer == null ? null : Math.max(0, st.chain.timer - (Date.now() - stateAt) / 1000);
+    }
+    return { count, timer, standby: !count || timer == null || timer <= 0 };
+  }
+
+  // Alert times this member picked in Settings (seconds left on the chain timer).
+  function beepAt() {
+    const d = (config.timings && config.timings.flickerAt) != null ? config.timings.flickerAt : 70;
+    return clampSec(store.get("beepAt", d), d);
+  }
+  function alarmAt() {
+    const d = (config.timings && config.timings.alarmAt) != null ? config.timings.alarmAt : 30;
+    return clampSec(store.get("alarmAt", d), d);
+  }
+  function clampSec(v, d) {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(300, Math.max(0, Math.round(n))) : d;
+  }
+
+  // Time estimate for the card at position i (0 = next hit).
+  function etaFor(i, timer) {
+    const tm = config.timings || {};
+    const attack = tm.attackAt != null ? tm.attackAt : 60;
+    const reset = tm.chainResetSeconds || 300;
+    return Math.round(Math.max(0, timer - attack) + i * (reset - attack));
+  }
+
+  // "0.10.2" is newer than "0.9.0".
+  function newer(a, b) {
+    const pa = String(a).split(".").map(Number);
+    const pb = String(b).split(".").map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const x = pa[i] || 0;
+      const y = pb[i] || 0;
+      if (x !== y) return x > y;
+    }
+    return false;
+  }
+
+  // Settings footer: asks the worker which script version is the newest (one request).
+  async function checkUpdates() {
+    ui.updateMsg = { text: "Checking..." };
+    ui.render();
+    let latest = null;
+    try {
+      const r = await request("GET", "/config?v=" + Date.now());
+      if (r.data && r.data.config) {
+        onConfig(r.data.config);
+        latest = r.data.config.latestScript || null;
+      }
+    } catch {
+      latest = null;
+    }
+    if (!latest) ui.updateMsg = { text: "Could not check right now. Try again later." };
+    else if (!newer(latest, VERSION)) ui.updateMsg = { text: "You have the latest version." };
+    else if (isPDA) ui.updateMsg = { text: "Version " + latest + " is out. Update it in Torn PDA's userscript settings." };
+    else ui.updateMsg = { text: "Version " + latest + " is out. ", link: true };
+    ui.render();
+  }
 
   const ui = {
     root: null,
     phase: "idle",
     info: null,
     showSettings: false,
+    openSmall: false, // chain under 10: the panel starts closed, this opens it until the page reloads
+    updateMsg: null,
 
     mount() {
       // Player list view: above the war list. Chain view: above Recent attacks.
@@ -1071,8 +1195,19 @@
         this.root.addEventListener("focusout", () => setTimeout(() => this.pendingRender && this.render(), 0));
         this.render();
       }
+      this.applyTheme();
       if (this.root.nextElementSibling !== anchor) anchor.parentNode.insertBefore(this.root, anchor);
       return true;
+    },
+
+    // Light or dark, as Torn is. Cards redraw with the matching colors when it changes.
+    applyTheme() {
+      if (!this.root) return;
+      const light = lightMode();
+      if (this.root.classList.contains("cq-light") !== light) {
+        this.root.classList.toggle("cq-light", light);
+        if (this.drawn) this.render();
+      }
     },
 
     set(phase, info) {
@@ -1089,6 +1224,21 @@
       return !!(this.root && a && this.root.contains(a) && /^(SELECT|INPUT|TEXTAREA)$/.test(a.tagName));
     },
 
+    // Chain under 10 (or no chain): closed unless the member opened it. From 10: as the member left it.
+    small() {
+      if (this.phase !== "live" || store.get("consent", null) !== "accepted" || !lastState) return false;
+      const c = liveChain(lastState);
+      return c.count != null && c.count < 10;
+    },
+    isCollapsed() {
+      return this.small() ? !this.openSmall : store.get("collapsed", false);
+    },
+    toggleCollapsed() {
+      if (this.small()) this.openSmall = !this.openSmall;
+      else store.set("collapsed", !store.get("collapsed", false));
+      this.render();
+    },
+
     render() {
       if (!this.root) return;
       if (this.busy()) {
@@ -1096,26 +1246,26 @@
         return;
       }
       this.pendingRender = false;
-      const collapsed = store.get("collapsed", false);
+      this.drawn = true;
+      this.root.classList.toggle("cq-light", lightMode());
+      const collapsed = this.isCollapsed();
+      this.wasSmall = this.small();
+      const st = this.phase === "live" ? lastState : null;
+      this.drawnStandby = st ? liveChain(st).standby : null;
       const right = h("span", { class: "cq-headr" });
       if (store.get("consent", null) === "accepted") right.append(...this.soundControls());
-      right.append(h("span", { class: "cq-muted" }, collapsed ? "show" : "hide"));
       const head = h(
         "div",
-        { class: "cq-head", onclick: () => (store.set("collapsed", !collapsed), this.render()) },
-        h("span", {}, "Chain Queue", this.modeLabel()),
+        { class: "cq-head", onclick: () => this.toggleCollapsed() },
+        h("span", { class: "cq-chev" }, "▶"),
+        h("span", { class: "cq-title" }, "Chain Queue"),
+        st ? h("span", { class: "cq-count" }, (st.queued || 0) + " queued") : null,
         right
       );
+      this.root.classList.toggle("cq-open", !collapsed);
       this.root.replaceChildren(head);
-      if (!collapsed) this.root.append(h("div", { class: "cq-body" }, this.body(), this.footer()));
+      if (!collapsed) this.root.append(h("div", { class: "cq-body" }, this.body()));
       checkAlerts();
-    },
-
-    // Which rules are on: a war (CAT calls, enemies) or a normal chain (Outside hits only).
-    modeLabel() {
-      const m = this.phase === "live" ? workerMode() : null;
-      if (!m) return null;
-      return h("span", { class: "cq-mode", title: m === "war" ? "War mode: CAT calls and enemy targets" : "Chain mode: no war, Outside hits only" }, m === "war" ? "⚔️ War" : "⛓️ Chain");
     },
 
     // Sound on/off for this member only. Browsers keep sound locked until the first tap on the page.
@@ -1123,9 +1273,7 @@
       const on = soundOn();
       const out = [];
       if (on && !audio.ready()) {
-        out.push(
-          h("span", { class: "cq-hint", onclick: (e) => (e.stopPropagation(), audio.unlock()) }, "tap to enable sound")
-        );
+        out.push(h("span", { class: "cq-hint", onclick: (e) => (e.stopPropagation(), audio.unlock()) }, "tap to enable sound"));
       }
       out.push(
         h(
@@ -1135,9 +1283,7 @@
             title: on ? "Sound on: tap to mute" : "Sound off: tap to turn on",
             onclick: (e) => {
               e.stopPropagation();
-              store.set("sound", !on);
-              if (!on) audio.unlock();
-              this.render();
+              setSound(!on);
             },
           },
           on ? "🔊" : "🔇"
@@ -1146,14 +1292,34 @@
       return out;
     },
 
+    // Bottom of Settings: version, update check, credit.
     footer() {
+      const u = this.updateMsg;
       return h(
         "div",
         { class: "cq-foot" },
-        "Chain Queue Script v" + VERSION + " built by ",
-        h("a", { href: "https://www.torn.com/profiles.php?XID=4514625", target: "_blank", rel: "noopener" }, "Hashul [4514625]"),
-        " @ ",
-        h("a", { href: "https://www.thegreatstag.com/", target: "_blank", rel: "noopener" }, "The Great Stag")
+        h(
+          "div",
+          {},
+          h("span", { class: "cq-ver" }, "Chain Queue Script v" + VERSION),
+          h("button", { class: "cq-link cq-check", onclick: () => checkUpdates() }, "[Check for updates]")
+        ),
+        u
+          ? h(
+              "div",
+              { class: "cq-upd" },
+              u.text,
+              u.link ? h("a", { href: INSTALL_URL, target: "_blank", rel: "noopener" }, "Install the update") : null
+            )
+          : null,
+        h(
+          "div",
+          {},
+          "built by ",
+          h("a", { href: "https://www.torn.com/profiles.php?XID=4514625", target: "_blank", rel: "noopener" }, "Hashul [4514625]"),
+          " @ ",
+          h("a", { href: "https://www.thegreatstag.com/", target: "_blank", rel: "noopener" }, "The Great Stag")
+        )
       );
     },
 
@@ -1197,39 +1363,28 @@
       ];
     },
 
-    // ---------- Step 4: the queue panel ----------
+    // ---------- the queue panel ----------
     live() {
       const st = lastState;
       const s = store.get("session", {});
       const you = (st && st.you) || {};
       const admin = you.role === "leader" || you.role === "watcher";
       const out = [];
-      // Settings (Leader, Co-leader, Full control): at the top, right under the header.
-      if (st && st.settings) {
-        const toggle = () => {
-          this.showSettings = !this.showSettings;
-          this.settingsEl = null;
-          this.render();
-        };
-        out.push(h("button", { class: "cq-settings-btn", onclick: toggle }, this.showSettings ? "Close Settings" : "Settings"));
-        // Built once when opened, then kept as is: live updates must not wipe what the leader is typing.
-        if (this.showSettings) {
-          if (!this.settingsEl) this.settingsEl = this.settings(st.settings);
-          out.push(this.settingsEl);
-          // Redrawn on every update (no inputs inside), so the numbers stay fresh.
-          if (st.usage) out.push(this.usage(st.usage, st.asOf));
-        }
-      } else {
-        this.showSettings = false;
-        this.settingsEl = null;
-      }
-      if (st && st.health && st.health.length) out.push(this.healthWarning(st.health));
       if (st) {
+        // Who's on and Settings: one toggle row, each part on or off. Who's on comes first.
+        const online = Array.isArray(st.online);
+        out.push(this.toggles(st, online));
+        if (online && store.get("showOnline", true)) out.push(this.whosOn(st.online, st.users));
+        if (this.showSettings) out.push(this.settingsPanel(st));
+        else {
+          this.userEl = null;
+          this.adminEl = null;
+        }
+        if (st.health && st.health.length) out.push(this.healthWarning(st.health));
         out.push(this.chainBar(st));
         out.push(this.cards(st, you, admin));
         out.push(this.copyBar(st));
         if (admin) out.push(this.adminBar());
-        if (Array.isArray(st.online)) out.push(this.whosOn(st.online));
       }
       if (this.flashMsg) out.push(h("div", { class: "cq-flash" }, this.flashMsg));
       // Connection and reader details: not shown to players, kept in the page for checks and tests.
@@ -1246,17 +1401,54 @@
       return out;
     },
 
-    // Chain count, live timer and next bonus.
+    // One row, like CAT's kill feed switches: Who's on (Full control and Chain watchers) and Settings (everyone).
+    toggles(st, online) {
+      const seg = h("div", { class: "cq-seg" });
+      if (online) {
+        const on = store.get("showOnline", true);
+        seg.append(
+          h(
+            "span",
+            { class: on ? "cq-seg-online cq-on" : "cq-seg-online", role: "button", onclick: () => (store.set("showOnline", !on), this.render()) },
+            "Who's on ",
+            h("span", { class: "cq-n" }, String(st.online.length))
+          )
+        );
+      }
+      seg.append(
+        h(
+          "span",
+          {
+            class: this.showSettings ? "cq-settings-btn cq-on" : "cq-settings-btn",
+            role: "button",
+            onclick: () => {
+              this.showSettings = !this.showSettings;
+              this.render();
+            },
+          },
+          "Settings"
+        )
+      );
+      return h("div", { class: "cq-toggles" }, seg);
+    },
+
+    // Chain count, live timer and next bonus. No chain running: the queue waits, no timer.
     chainBar(st) {
       const c = st.chain || {};
-      const bits = [h("span", {}, "Chain ", h("b", {}, c.count != null ? String(c.count) : "?"))];
-      if (c.timer != null) bits.push(h("span", {}, h("span", { class: "cq-timer", "data-base": c.timer }, fmt(c.timer)), " left"));
-      if (c.nextBonus && st.mode === "chain") {
-        bits.push(h("span", { class: "cq-muted" }, "Next bonus " + c.nextBonus));
-      } else if (c.nextBonus) {
-        bits.push(
-          h("span", { class: "cq-muted" }, "Next bonus " + c.nextBonus + ": " + (c.claimer ? "claimed by " + c.claimer : "unclaimed"))
-        );
+      const lc = liveChain(st);
+      const count = lc.count != null ? lc.count : c.count;
+      const bits = [h("span", {}, "Chain ", h("b", {}, count != null ? String(count) : "?"))];
+      if (lc.standby) {
+        bits.push(h("span", { class: "cq-muted cq-standby" }, "No chain running. Spots are kept for the next chain."));
+      } else {
+        bits.push(h("span", {}, h("span", { class: "cq-timer" }, fmt(lc.timer)), " left"));
+        if (c.nextBonus && st.mode === "chain") {
+          bits.push(h("span", { class: "cq-muted" }, "Next bonus " + c.nextBonus));
+        } else if (c.nextBonus) {
+          bits.push(
+            h("span", { class: "cq-muted" }, "Next bonus " + c.nextBonus + ": " + (c.claimer ? "claimed by " + c.claimer : "unclaimed"))
+          );
+        }
       }
       return h("div", { class: "cq-bar" }, bits);
     },
@@ -1264,7 +1456,9 @@
     cards(st, you, admin) {
       const list = h("div", { class: "cq-cards" });
       const regular = st.slots.filter((c) => c.id && !c.pinned);
-      st.slots.forEach((card, i) => list.append(this.card(card, i, you, admin, regular)));
+      const lc = liveChain(st);
+      const eta = !st.full && !lc.standby ? lc.timer : null;
+      st.slots.forEach((card, i) => list.append(this.card(card, i, you, admin, regular, eta, st.mode === "chain")));
       if (st.full) {
         list.append(
           h(
@@ -1274,31 +1468,32 @@
           )
         );
       }
-      // + slot: always there, nobody is ever blocked.
+      // + slot: always there, nobody is ever blocked. Outside a war every hit is a plain hit.
       list.append(
         h(
           "div",
           { class: "cq-card cq-plus", style: styleCss(["plus"]), onclick: () => act({ type: "join" }) },
-          "+ Take a spot (Outside target)"
+          st.mode === "chain" ? "+ Take a spot" : "+ Take a spot (Outside target)"
         )
       );
       return list;
     },
 
-    card(card, i, you, admin, regular) {
+    card(card, i, you, admin, regular, timer, chainMode) {
       const f = new Set(card.flags || []);
       const mine = !!card.owner && card.owner === you.name;
       const order = ["normal", "empty", "bonus", "targetBusy", "taken", "lost", "afk", "outsideNeeded"];
       const el = h("div", { class: "cq-card", "data-i": i, style: styleCss(order.filter((k) => k === "normal" || f.has(k))) });
-      el.append(h("div", { class: "cq-n" }, "#" + card.n));
+      el.append(h("div", { class: "cq-num" }, "#" + card.n));
 
+      const needed = chainMode ? "Hit needed" : "Outside hit needed";
       const who = h("div", { class: "cq-who" });
       if (!card.id) {
-        who.append(f.has("outsideNeeded") ? h("b", {}, "Outside hit needed: anyone can take it") : "Open slot");
+        who.append(f.has("outsideNeeded") ? h("b", {}, needed + ": anyone can take it") : "Open slot");
       } else {
         who.append(h("span", { class: mine ? "cq-owner cq-mine" : "cq-owner" }, card.owner + (mine ? " (you)" : "")));
-        let target;
-        if (card.target === "outside") target = "Outside";
+        let target = null;
+        if (card.target === "outside") target = chainMode ? null : "Outside";
         else if (card.target && card.target.name) {
           target = h(
             "a",
@@ -1306,8 +1501,8 @@
             card.target.name
           );
         } else target = "no target";
-        who.append(h("span", { class: "cq-tgt" }, " on ", target));
-        if (f.has("outsideNeeded")) who.append(badge("Outside hit needed", true));
+        if (target) who.append(h("span", { class: "cq-tgt" }, " on ", target));
+        if (f.has("outsideNeeded")) who.append(badge(needed, true));
       }
       if (f.has("bonus")) who.append(badge("Bonus", true));
       if (f.has("targetBusy")) who.append(busyBadge(card));
@@ -1317,17 +1512,17 @@
       if (f.has("afk")) who.append(badge(styleBadge("afk") || "AFK"));
       el.append(who);
 
-      if (card.eta != null) el.append(h("span", { class: "cq-eta", "data-base": card.eta, "data-prefix": "~" }, "~" + fmt(card.eta)));
+      if (timer != null) el.append(h("span", { class: "cq-eta", "data-k": i }, "~" + fmt(etaFor(i, timer))));
 
       const acts = h("div", { class: "cq-acts" });
       if (card.id) {
         const ri = regular.findIndex((c) => c.id === card.id);
         if (admin) {
           // Chain mode: every target is Outside, so there is nothing to pick.
-          if (lastState && lastState.mode !== "chain") acts.append(this.targetPicker(card));
+          if (!chainMode) acts.append(this.targetPicker(card));
           if (ri > 0) acts.append(h("button", { title: "Move up", onclick: () => reorder(card.id, ri - 1) }, "▲"));
           if (ri >= 0 && ri < regular.length - 1) acts.append(h("button", { title: "Move down", onclick: () => reorder(card.id, ri + 1) }, "▼"));
-        } else if (mine && card.target !== "outside") {
+        } else if (mine && !chainMode && card.target !== "outside") {
           acts.append(h("button", { onclick: () => act({ type: "setTarget", slotId: card.id, target: "outside" }) }, "Outside"));
         }
         if (admin || mine) acts.append(twoTap("✕", "Remove?", () => act({ type: "leave", slotId: card.id })));
@@ -1400,22 +1595,28 @@
       );
     },
 
-    // Full control and Chain watchers: who has the panel open right now. Can be hidden.
-    whosOn(names) {
-      const open = store.get("showOnline", true);
-      const head = h(
+    // Full control and Chain watchers: who has the panel open right now.
+    // Full control also sees everyone who used Chain Queue in the last 24 h.
+    whosOn(names, users) {
+      const me = ((lastState && lastState.you) || {}).name;
+      const box = h(
         "div",
-        { class: "cq-online-head", onclick: () => (store.set("showOnline", !open), this.render()) },
-        h("b", {}, "Who's on (" + names.length + ")"),
-        h("span", { class: "cq-muted" }, open ? "hide" : "show")
+        { class: "cq-sec cq-online" },
+        h("div", { class: "cq-sec-title" }, "Who's on (" + names.length + ")"),
+        names.length
+          ? h("div", { class: "cq-online-list" }, names.map((n) => h("span", { class: n === me ? "cq-chip cq-mine" : "cq-chip" }, n)))
+          : h("div", { class: "cq-muted" }, "Nobody has the panel open.")
       );
-      const box = h("div", { class: "cq-online" }, head);
-      if (open) {
-        const me = ((lastState && lastState.you) || {}).name;
+      if (Array.isArray(users)) {
         box.append(
-          names.length
-            ? h("div", { class: "cq-online-list" }, names.map((n) => h("span", { class: n === me ? "cq-on cq-mine" : "cq-on" }, n)))
-            : h("div", { class: "cq-muted" }, "Nobody has the panel open.")
+          h("div", { class: "cq-sec-title cq-gap" }, "Used in the last 24 h (" + users.length + ")"),
+          users.length
+            ? h(
+                "div",
+                { class: "cq-online-list cq-users" },
+                users.map((u) => h("span", { class: "cq-chip", title: "Logged in " + ago(u.ago) }, u.name, h("i", {}, ago(u.ago))))
+              )
+            : h("div", { class: "cq-muted" }, "Nobody yet.")
         );
       }
       return box;
@@ -1448,8 +1649,74 @@
       );
     },
 
-    // Leader, Co-leader and Full control: who gets which powers, and a sound test.
-    settings(set) {
+    // Settings for everyone. Full control also gets the admin part (powers, mode, server usage).
+    // The parts with inputs are built once while Settings is open: live updates must not wipe them.
+    settingsPanel(st) {
+      if (!this.userEl) this.userEl = this.userSettings();
+      const box = h("div", { class: "cq-sec cq-settings" }, this.userEl);
+      if (st.settings) {
+        if (!this.adminEl) this.adminEl = this.adminSettings(st.settings);
+        box.append(this.adminEl, this.modeLine());
+        if (st.usage) box.append(this.usage(st.usage, st.asOf));
+      }
+      box.append(this.footer());
+      return box;
+    },
+
+    // Sound on/off, alert times, sound test. Saved on this device only.
+    userSettings() {
+      const status = h("div", { class: "cq-muted cq-test-status" });
+      const sound = h("input", { type: "checkbox", class: "cq-sound-box" });
+      sound.checked = soundOn();
+      sound.addEventListener("change", () => {
+        const on = sound.checked;
+        sound.blur();
+        setSound(on, true);
+      });
+      const slider = (key, label, get, hint) => {
+        const input = h("input", { type: "range", min: "0", max: "300", step: "1", class: "cq-range-" + key });
+        input.value = String(get());
+        const val = h("b", {}, fmt(get()));
+        input.addEventListener("input", () => (val.textContent = fmt(Number(input.value))));
+        input.addEventListener("change", () => {
+          store.set(key, clampSec(input.value, get()));
+          input.blur();
+          this.render();
+        });
+        return h("div", {}, h("div", { class: "cq-range" }, h("span", {}, label), input, val), h("div", { class: "cq-muted" }, hint));
+      };
+      // Plays even when muted: it is a test.
+      const test = (name) => () => {
+        audio.unlock();
+        const go = () => audio.play(SOUNDS[name]) || (status.textContent = "Sound is blocked by the browser. Tap the page and try again.");
+        if (audio.ready()) go();
+        else setTimeout(go, 150); // the browser needs a moment to turn sound on
+      };
+      return h(
+        "div",
+        { class: "cq-user-settings" },
+        h("div", { class: "cq-sec-title" }, "Your settings"),
+        h(
+          "div",
+          { class: "cq-opt" },
+          h("label", {}, sound, h("span", { class: "cq-opt-name", style: "margin:0" }, "Activate sound")),
+          slider("beepAt", "Beep starts at", beepAt, "Your turn: the card flickers and you hear a beep every 10 s until the hit."),
+          slider("alarmAt", "Alarm at", alarmAt, "No hit yet: the panel flashes red and you hear one alarm.")
+        ),
+        h(
+          "div",
+          { class: "cq-opt" },
+          h("span", { class: "cq-opt-name" }, "Sound test"),
+          h("div", { class: "cq-muted" }, "Plays on this device only, even when muted."),
+          h("button", { class: "cq-test-beep", onclick: test("ready") }, "Test beep"),
+          h("button", { class: "cq-test-alarm", onclick: test("risk") }, "Test alarm"),
+          status
+        )
+      );
+    },
+
+    // Full control: who gets which powers.
+    adminSettings(set) {
       const names = h("textarea", { class: "cq-names", placeholder: "Player names, separated by a comma" });
       names.value = set.grants.names.join(", ");
       const leaders = h("textarea", { class: "cq-leaders", placeholder: "Player names, separated by a comma" });
@@ -1465,48 +1732,58 @@
         });
         status.textContent = r.ok ? "Saved." : "Not saved (" + r.error + ").";
       };
-      // Plays even when muted: it is a test.
-      const test = (sound) => () => {
-        audio.unlock();
-        const go = () => audio.play(SOUNDS[sound]) || (status.textContent = "Sound is blocked by the browser. Tap the page and try again.");
-        if (audio.ready()) go();
-        else setTimeout(go, 150); // the browser needs a moment to turn sound on
-      };
       return h(
         "div",
-        { class: "cq-settings" },
-        h("b", {}, "Full control"),
+        { class: "cq-admin-settings" },
+        h("div", { class: "cq-sec-title cq-gap" }, "Admin settings"),
         h(
           "div",
-          { class: "cq-muted" },
-          "Gives specific users control over the chain queue, allowing them to add/remove and reorder. Add them by name, separated by a comma"
+          { class: "cq-opt" },
+          h("span", { class: "cq-opt-name" }, "Full control"),
+          h(
+            "div",
+            { class: "cq-muted" },
+            "Gives specific users control over the chain queue, allowing them to add/remove and reorder. Add them by name, separated by a comma"
+          ),
+          leaders
         ),
-        leaders,
-        h("b", { style: "display:block;margin-top:10px" }, "Chain watchers"),
         h(
           "div",
-          { class: "cq-muted" },
-          "Same queue control (add/remove, reorder, change targets), without access to Settings. Add them by name, separated by a comma"
+          { class: "cq-opt" },
+          h("span", { class: "cq-opt-name" }, "Chain watchers"),
+          h(
+            "div",
+            { class: "cq-muted" },
+            "Same queue control (add/remove, reorder, change targets), without access to admin Settings. Add them by name, separated by a comma"
+          ),
+          names
         ),
-        names,
         h("button", { class: "cq-main", onclick: save }, "Save"),
-        h("b", { style: "display:block;margin-top:10px" }, "Sound test"),
-        h("div", { class: "cq-muted" }, "Plays on this device only, even when muted."),
-        h("button", { class: "cq-test-beep", onclick: test("ready") }, "Test beep (1:10)"),
-        h("button", { class: "cq-test-alarm", onclick: test("risk") }, "Test alarm (0:30)"),
         status
+      );
+    },
+
+    // Full control: which rules are on. Chosen by the worker on its own, shown here only.
+    modeLine() {
+      const war = workerMode() === "war";
+      return h(
+        "div",
+        { class: "cq-opt cq-mode-line", style: "margin-top:12px" },
+        h("span", { class: "cq-opt-name" }, "Mode"),
+        h("div", {}, war ? "War (detected automatically)" : "Normal chain, no war (detected automatically)"),
+        h("div", { class: "cq-muted" }, war ? "CAT calls and enemy targets are used." : "Members take spots and hit anyone. Switches to War when a war starts.")
       );
     },
 
     // Leader and Chain watchers: a page part some member could not read.
     healthWarning(list) {
-      const parts = list.map((x) => (HEALTH_NAMES[x.part] || x.part) + " (seen by " + x.by + ", " + ago(x.ago) + ")");
+      const parts = list.map((x) => (HEALTH_NAMES[x.part] || x.part) + " (spotted on " + x.by + "'s page, " + ago(x.ago) + ")");
       return h(
         "div",
         { class: "cq-health" },
-        h("b", {}, "Chain Queue can't read: "),
+        h("b", {}, "Chain Queue can't read "),
         parts.join("; ") + ". ",
-        "CAT or Torn may have changed its page. Tell Hashul. Meanwhile, watch the chain timer yourself."
+        "It clears by itself when a page has it again. If it keeps coming back, tell Hashul."
       );
     },
 
@@ -1522,11 +1799,7 @@
       const num = (v) => Math.round(v || 0).toLocaleString("en-US");
       const bar = (v, max) => {
         const p = pct(v, max);
-        return h(
-          "div",
-          { class: "cq-ubar" },
-          h("div", { class: p >= 80 ? "cq-ufill cq-uwarn" : "cq-ufill", style: "width:" + p.toFixed(1) + "%" })
-        );
+        return h("div", { class: "cq-ubar" }, h("div", { class: p >= 80 ? "cq-ufill cq-uwarn" : "cq-ufill", style: "width:" + p.toFixed(1) + "%" }));
       };
       // Requests per hour today, in the member's own time.
       const hours = u.hours || [];
@@ -1553,7 +1826,7 @@
       return h(
         "div",
         { class: "cq-usage" },
-        h("b", {}, "Server usage today"),
+        h("div", { class: "cq-sec-title cq-gap" }, "Server usage today"),
         h("div", { class: "cq-muted" }, "Cloudflare free plan. Resets at " + clock(u.resetAt) + " your time. Counted by Chain Queue for this faction, updated " + clock(asOf || Date.now()) + "."),
         rows.map(([name, v, maxV]) =>
           h(
@@ -1579,6 +1852,14 @@
       this.render();
     },
   };
+
+  // Sound on or off for this member. The 🔊 button and the "Activate sound" box do the same thing.
+  function setSound(on, fromSettings) {
+    store.set("sound", on);
+    if (on) audio.unlock();
+    if (!fromSettings) ui.userEl = null; // redraw the box in Settings
+    ui.render();
+  }
 
   // ---------- panel helpers ----------
   const ROLE_NAMES = { leader: "Full control", watcher: "Chain watcher", member: "Member" };
@@ -1616,8 +1897,12 @@
 
   // Card look from the worker config (colors of The Great Stag palette).
   const CSS_KEYS = { background: "background", border: "border", color: "color", outline: "outline", opacity: "opacity" };
+  // Card colors for Torn's light mode, when the worker sends them.
+  function themeStyles() {
+    return (lightMode() && config.stylesLight) || config.styles || {};
+  }
   function styleCss(keys) {
-    const styles = config.styles || {};
+    const styles = themeStyles();
     const out = {};
     for (const k of keys) for (const [p, v] of Object.entries(styles[k] || {})) if (CSS_KEYS[p]) out[CSS_KEYS[p]] = v;
     return Object.entries(out)
@@ -1625,7 +1910,7 @@
       .join(";");
   }
   function styleBadge(key) {
-    const s = (config.styles || {})[key];
+    const s = themeStyles()[key];
     return s && typeof s.badge === "string" ? s.badge : null;
   }
 
@@ -1733,9 +2018,20 @@
     return input;
   }
 
-  // Timer and time estimates count down locally between updates (no extra requests).
+  // Every second: the timer copies Torn's chain box, time estimates follow it,
+  // hospital countdowns count down locally (no extra requests).
   setInterval(() => {
     if (!ui.root || !stateAt) return;
+    const st = ui.phase === "live" ? lastState : null;
+    if (st) {
+      const lc = liveChain(st);
+      // Chain started, died, or crossed 10: draw the panel again (open/closed, timer or standby).
+      if (lc.standby !== ui.drawnStandby || ui.small() !== ui.wasSmall) ui.render();
+      if (!lc.standby) {
+        for (const el of ui.root.querySelectorAll(".cq-timer")) el.textContent = fmt(lc.timer);
+        for (const el of ui.root.querySelectorAll(".cq-eta[data-k]")) el.textContent = "~" + fmt(etaFor(Number(el.getAttribute("data-k")), lc.timer));
+      }
+    }
     const gone = (Date.now() - stateAt) / 1000;
     for (const el of ui.root.querySelectorAll("[data-base]")) {
       el.textContent = (el.getAttribute("data-prefix") || "") + fmt(Number(el.getAttribute("data-base")) - gone);
@@ -1744,11 +2040,12 @@
   }, 1000);
 
   // ---------- Step 5: alerts ----------
-  // 1:10: the next card flickers for everyone. Its owner hears a beep every 10 s until the hit or 0:30.
-  //       "Outside hit needed": everyone hears it.
-  // 0:30: the whole panel flashes red and everyone hears one alarm.
+  // Beep time (1:10 unless the member changed it): the next card flickers. Its owner hears a beep
+  //       every 10 s until the hit or the alarm. "Hit needed": everyone hears it.
+  // Alarm time (0:30 unless changed): the whole panel flashes red and one alarm plays.
   // A missed turn: the owner stays first and the card keeps flickering.
-  // The panel uses its own countdown, so alerts fire on time between updates. The worker's alert is the backup.
+  // No chain running (count 0, or the timer ran out): no alerts, the queue waits.
+  // The panel reads Torn's own timer, so alerts fire on the same second as Torn.
 
   function soundOn() {
     const d = !(config.flags && config.flags.soundDefault === false);
@@ -1822,12 +2119,11 @@
   }
 
   function alertPhase(st) {
-    if (!st || !st.chain || !st.chain.count) return null;
-    const tm = config.timings || {};
-    if (st.chain.timer == null) return st.alert || null;
-    const t = Math.max(0, st.chain.timer - (Date.now() - stateAt) / 1000);
-    if (t <= (tm.alarmAt != null ? tm.alarmAt : 30)) return "atRisk";
-    if (t <= (tm.flickerAt != null ? tm.flickerAt : 70)) return "getReady";
+    if (!st || !st.chain) return null;
+    const lc = liveChain(st);
+    if (lc.standby) return null;
+    if (lc.timer <= alarmAt()) return "atRisk";
+    if (lc.timer <= beepAt()) return "getReady";
     return null;
   }
 
@@ -1845,7 +2141,7 @@
     const first = st && st.slots ? st.slots[0] : null;
 
     if (root) {
-      const styles = config.styles || {};
+      const styles = themeStyles();
       const turn = styles.yourTurn || {};
       const vars = {
         "--cq-turn-border": colorOf(turn.border),
@@ -1854,7 +2150,8 @@
       };
       for (const [k, v] of Object.entries(vars)) if (v) root.style.setProperty(k, v);
       root.classList.toggle("cq-risk", phase === "atRisk");
-      const flicker = !!first && (phase === "getReady" || phase === "atRisk" || (!!first.id && first.missed > 0));
+      const standby = !st || liveChain(st).standby;
+      const flicker = !!first && !standby && (phase === "getReady" || phase === "atRisk" || (!!first.id && first.missed > 0));
       for (const el of root.querySelectorAll(".cq-card.cq-turn")) if (el.getAttribute("data-i") !== "0" || !flicker) el.classList.remove("cq-turn");
       const el = root.querySelector('.cq-card[data-i="0"]');
       if (el && flicker) el.classList.add("cq-turn");
@@ -1903,6 +2200,7 @@
   function tick() {
     const war = onWarPage();
     if (war) ui.mount();
+    ui.applyTheme();
     const wanted = war && store.get("consent", null) === "accepted";
     if (wanted && !link.active) link.start();
     if (!wanted && link.active) link.stop();
