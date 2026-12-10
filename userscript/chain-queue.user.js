@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.2
+// @version      0.9.3
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -26,8 +26,16 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.9.2";
+  const VERSION = "0.9.3";
   const TAG = "[ChainQueue]";
+
+  // One copy per page. Two copies would fight over the panel's spot forever and freeze the page.
+  // The mark is on the page itself: each userscript may have its own window.
+  if (document.documentElement.hasAttribute("data-chain-queue")) {
+    console.log(TAG, "already running on this page, this copy stops");
+    return;
+  }
+  document.documentElement.setAttribute("data-chain-queue", VERSION);
 
   // ---------- worker address (hardcoded and validated) ----------
   // Normalized so a typo can never turn it into a relative URL (which would hit torn.com).
@@ -1267,6 +1275,20 @@
     showSettings: false,
     openSmall: false, // chain under 10: the panel starts closed, this opens it until the page reloads
     updateMsg: null,
+    moves: [], // when the panel was put in its spot, last 5 s
+    retry: null,
+
+    // No endless loop: 5 moves per 5 s at most. Something else wants the spot: wait, then try again once.
+    mayMove() {
+      const now = Date.now();
+      this.moves = this.moves.filter((t) => now - t < 5000);
+      if (this.moves.length >= 5) {
+        if (!this.retry) this.retry = setTimeout(() => { this.retry = null; tick(); }, 5000);
+        return false;
+      }
+      this.moves.push(now);
+      return true;
+    },
 
     mount() {
       // Player list view: above the war list. Chain view: above Recent attacks.
@@ -1282,6 +1304,8 @@
         return false;
       }
       if (!this.root) {
+        // An older copy of the script (before 0.9.3) already has its panel here: leave it alone.
+        if (document.getElementById("chain-queue")) return false;
         if (!document.getElementById("chain-queue-css")) document.head.append(h("style", { id: "chain-queue-css" }, css));
         this.root = h("div", { id: "chain-queue" });
         this.root.addEventListener("focusout", () => setTimeout(() => this.pendingRender && this.render(), 0));
@@ -1289,8 +1313,8 @@
       }
       this.applyTheme();
       if (under) {
-        if (under.nextElementSibling !== this.root) under.after(this.root);
-      } else if (this.root.nextElementSibling !== anchor) anchor.parentNode.insertBefore(this.root, anchor);
+        if (under.nextElementSibling !== this.root && this.mayMove()) under.after(this.root);
+      } else if (this.root.nextElementSibling !== anchor && this.mayMove()) anchor.parentNode.insertBefore(this.root, anchor);
       return true;
     },
 

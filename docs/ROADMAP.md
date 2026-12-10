@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-10 (v0.9.2)
+Last update: 2026-12-10 (v0.9.3)
 
 ## Step 0: connection test (DONE)
 
@@ -150,10 +150,22 @@ Conclusions:
 - [ ] In game: check the pause on Torn PDA (other app, other Torn PDA tab).
 - [ ] Ask Torn staff to confirm the script is fine.
 
+## v0.9.3: the faction page never freezes (2026-12-10)
+
+Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loading, then goes white. v0.9.1 puts the panel under Torn's boxes and moves it back each time something takes that spot, forever.
+
+- [x] One copy per page (mark `data-chain-queue` on `<html>`). An older copy's panel is left alone.
+- [x] At most 5 panel moves per 5 s, then one retry 5 s later. Applies to every spot.
+- [x] Browser test section 17b (`test-e2e/freeze.cjs`): each case freezes on 0.9.2 first, then passes on 0.9.3.
+- [x] Config `2026-12-10.3`, `latestScript` 0.9.3. `minScript` stays 0.9.2.
+- Found while testing: started twice, v0.8.0 and v0.9.0 already froze on the player list and the chain view. v0.9.1 added the plain faction page.
+- Known limit: 0.9.3 started before an old 0.9.2 copy on the same page shows two panels (no freeze).
+- [ ] In game: the leader updates to 0.9.3 and reloads his faction page. What starts the loop on his phone is not proven. Still freezing: get his full script list and Torn PDA version first.
+
 ## Step 6: live war
 
 - [ ] Before the war: try chain mode on a normal faction chain (free practice of the queue and alerts).
-- [ ] Whole faction on v0.9.2 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
+- [ ] Whole faction on v0.9.3 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
 
 ## Ideas on hold
 

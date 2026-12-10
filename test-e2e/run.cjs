@@ -15,7 +15,8 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
 
 (async () => {
   // CHROME_PATH: use an already installed Chromium when the Playwright version has no browser of its own.
-  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const launchOptions = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {};
+  const browser = await chromium.launch(launchOptions);
 
   out("--- 1. consent screen, nothing sent before Accept");
   const p = await newPage(browser, { catKey: "AAAAAAAAAAAAAAAA" });
@@ -53,7 +54,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.2\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
+  check(/Chain Queue Script v0\.9\.3\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
   check(await p.evaluate(() => {
     const box = document.querySelector("#chain-queue .cq-settings");
     return box.lastElementChild.classList.contains("cq-foot");
@@ -113,7 +114,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.2/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v0\.9\.3/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -688,6 +689,9 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   await fp.waitForTimeout(600);
   check((await place()) === "0 panels", "another faction's page: no panel");
   await fp.close();
+
+  out("--- 17b. v0.9.3: the page never freezes");
+  await require("./freeze.cjs")({ script: SCRIPT, launch: () => chromium.launch(launchOptions), check, out });
 
   out("--- 18. v0.9.2: only while the member is looking at the page");
   // look(page, "hidden" | "blur" | "on"): the tab is hidden, or the window loses focus, or the member is back.
