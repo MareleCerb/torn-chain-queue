@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-09 (v0.8.0)
+Last update: 2026-12-10 (v0.9.1)
 
 ## Step 0: connection test (DONE)
 
@@ -133,10 +133,17 @@ Conclusions:
 - [ ] War day: check the war box when the war runs (switch to War) and after it ends (back to normal chain). Fix in config if Torn draws it differently.
 - [ ] In game: light mode look, sliders on Torn PDA.
 
+## v0.9.1: panel always visible (2026-12-10)
+
+- [x] The panel shows on the faction page, the player list view and the chain view at all times, in war mode and in chain mode.
+- [x] Faction page with no view open: the panel sits under Torn's row of war and chain boxes. Our own faction page only.
+- [x] Config `2026-12-10.1`: `panelAnchorFaction`, `latestScript` 0.9.1. Browser test section 17.
+- [ ] In game: check the spot on the faction page with no war, on desktop and Torn PDA.
+
 ## Step 6: live war
 
 - [ ] Before the war: try chain mode on a normal faction chain (free practice of the queue and alerts).
-- [ ] Whole faction on v0.9.0 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
+- [ ] Whole faction on v0.9.1 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
 
 ## Ideas on hold
 

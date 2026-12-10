@@ -3,10 +3,10 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-09.2",
+  version: "2026-12-10.1",
 
   // Newest member script. "Check for updates" in Settings compares with this. Bump it with every script release.
-  latestScript: "0.9.0",
+  latestScript: "0.9.1",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.
@@ -17,6 +17,7 @@ export const CONFIG = {
   selectors: {
     panelAnchor: ".faction-war",
     panelAnchorChain: ".chain-attacks-title", // chain view: the panel sits above Recent attacks
+    panelAnchorFaction: "#faction_war_list_id, .f-war-list.war-new", // faction page, no view open: the panel sits under the boxes
     chainCount: ".chain-box-center-stat",
     chainTimer: ".chain-box-timeleft",
     bonusClaimRow: "#cat-bonus-claim-row",

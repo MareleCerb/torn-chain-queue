@@ -1,6 +1,6 @@
 # torn-chain-queue
 
-Chain Queue: a companion userscript to CAT Script v3 for Torn faction wars and normal chains. It shows a shared, real-time chain queue on the faction war page (war mode) or the chain view (chain mode, outside wars). The Cloudflare Worker holds all the rules; the userscript reads the page and draws the panel.
+Chain Queue: a companion userscript to CAT Script v3 for Torn faction wars and normal chains. It shows a shared, real-time chain queue on the faction page and the chain view, during wars and outside wars. The Cloudflare Worker holds all the rules; the userscript reads the page and draws the panel.
 
 ## Docs
 
@@ -13,7 +13,7 @@ Chain Queue: a companion userscript to CAT Script v3 for Torn faction wars and n
 Open this link with Tampermonkey (desktop) or add it in Torn PDA's userscripts:
 https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/chain-queue.user.js
 
-Needs CAT Script v3 with your API key set. Go to your faction war page or chain view and click Accept.
+Needs CAT Script v3 with your API key set. Go to your faction page or chain view and click Accept.
 
 ## Current stage: v0.9.0 done (war detection fix, Torn timer, Settings for everyone, light mode), Step 6 (live war) next
 

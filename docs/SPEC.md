@@ -3,8 +3,10 @@
 Companion userscript to CAT Script v3 (Torn faction war tool by JESUUS [2353554]) for **faction wars and normal chains**. Adds one panel, "Chain Queue", that tells every faction member who takes the next chain hit and on which target. Goal: hold the chain cheaply, one hit each time the chain timer reaches 1:00.
 
 Two modes, switched on their own (v0.8.0):
-- **War mode**: a war is on. Panel above the war player list (`#/war/rank`) and on the chain view. CAT calls, enemy targets, hospital check, CAT bonus claims.
-- **Chain mode**: no war. Panel on the chain view only (`#/war/chain`). Every card is Outside, joined with "+ Take a spot". Bonus numbers come from Torn's bonus list.
+- **War mode**: a war is on. CAT calls, enemy targets, hospital check, CAT bonus claims.
+- **Chain mode**: no war. Every card is Outside, joined with "+ Take a spot". Bonus numbers come from Torn's bonus list.
+
+The mode never changes where the panel shows (v0.9.1): faction page, player list view and chain view, always.
 
 Full build plan doc (Claude Doc): https://claude.ai/artifact/T1nDu9ZKp7ymzzu7uHUPte
 
@@ -42,7 +44,7 @@ Hospital check (claims only): a member who calls a target in hospital joins at t
 
 | | War mode | Chain mode |
 | --- | --- | --- |
-| Panel on | Player list view + chain view | Chain view only |
+| Panel on | Faction page, player list view, chain view | Same |
 | Join | CAT Call + Take a spot | Take a spot |
 | Targets | Enemies or Outside | Always Outside (no target picker) |
 | Hospital check, enemy tags | Yes | No |
@@ -109,7 +111,7 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 
 ## Panel display
 
-- War mode: above `.faction-war` on `#/war/rank` and above "Recent attacks" on `#/war/chain`, in every war. Chain mode: chain view only. Click the header to collapse/expand, like CAT's Filter and Kill feed sections.
+- Always shown, war or no war, in both modes (v0.9.1): above `.faction-war` on `#/war/rank`, above "Recent attacks" on `#/war/chain`, and under Torn's row of war and chain boxes on our own faction page when no view is open. Click the header to collapse/expand, like CAT's Filter and Kill feed sections.
 - Look (v0.9.0): slim bars in the shape of CAT's FILTER and kill feed bars (small ▶ arrow, small uppercase title, count on the right, see-through dark gradient, thin border), in our gold instead of CAT's green.
 - Light mode (v0.9.0): Torn in light mode (no `dark-mode` class on the page) gets a light panel and light card colors (`stylesLight` in config). It switches by itself.
 - Chain under 10 (v0.9.0): the panel starts closed. One tap opens it until the page reloads. From 10 it stays as the member left it.
@@ -177,6 +179,7 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Page warning wording (2026-12-09 evening) | No "watch the chain timer yourself". CAT's war status bar is no longer checked |
 | Shifts (2026-12-09) | Idea on hold: members sign up for time blocks. Not built |
 | Chain goal (2026-12-09) | Not wanted |
+| Where the panel shows (2026-12-10) | Faction page and chain view, at all times, war or not, whatever the mode |
 
 ## Card styles
 
@@ -224,6 +227,7 @@ Saved pages: player list view (`#/war/rank`) and chain view (`#/war/chain`), bot
 | --- | --- | --- | --- |
 | Panel anchor | `.faction-war` (insert our panel before it) | | Player list view |
 | Panel anchor, chain view | `.chain-attacks-title` (insert our panel before it) | | Chain view |
+| Panel anchor, faction page | `#faction_war_list_id, .f-war-list.war-new` (insert our panel after it) | | Our faction page, no view open |
 | Chain count | `.chain-box-center-stat` | 398 | Both views |
 | Chain timer | `.chain-box-timeleft` | 04:35 | Both views |
 | Next bonus / claim | `#cat-bonus-claim-row` | Next bonus (500): unclaimed [claim] | Both views |

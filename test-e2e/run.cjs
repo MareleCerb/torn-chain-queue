@@ -53,7 +53,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.0\s*\[Check for updates\]\s*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
+  check(/Chain Queue Script v0\.9\.1\s*\[Check for updates\]\s*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
   check(await p.evaluate(() => {
     const box = document.querySelector("#chain-queue .cq-settings");
     return box.lastElementChild.classList.contains("cq-foot");
@@ -113,7 +113,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.0/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v0\.9\.1/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -633,6 +633,61 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(lu, /latest version/);
   check(/You have the latest version\./.test(t), "Check for updates: up to date");
   await lu.close();
+
+  out("--- 17. v0.9.1: the panel shows on the faction page, the player list and the chain view, war or not");
+  // Faction 98000 again. Same Torn page, the open view swapped the way Torn does it.
+  const fp = await newPage(browser, { catKey: "PPPPPPPPPPPPPPPP", html: FIX("prewar-chain.html").replace(/<li class="descriptions">[\s\S]*<\/ul>/, "</ul>").replace('center-stat">3<', 'center-stat">12<').replace('timeleft">00:05<', 'timeleft">04:30<'), hash: "#/" });
+  const place = () => fp.evaluate(() => {
+    const all = document.querySelectorAll("#chain-queue");
+    if (all.length !== 1) return all.length + " panels";
+    if (!all[0].getClientRects().length) return "hidden";
+    const next = all[0].nextElementSibling, prev = all[0].previousElementSibling;
+    if (next && next.className === "faction-war") return "rank";
+    if (next && next.className === "chain-attacks-title") return "chain";
+    return prev && prev.id === "faction_war_list_id" ? "none" : "lost";
+  });
+  const show = async (name) => {
+    await fp.evaluate(([hash, fn]) => {
+      document.querySelectorAll("li.descriptions").forEach((e) => e.remove());
+      if (fn !== "none") {
+        const li = document.createElement("li");
+        li.className = "descriptions";
+        document.querySelector("#faction_war_list_id").append(li);
+        li.innerHTML = fn === "rank" ? '<div class="faction-war">ENEMY LIST</div>' : '<div class="chain-attacks-title">Recent attacks</div>';
+      }
+      location.hash = hash;
+    }, [{ none: "#/", rank: "#/war/rank", chain: "#/war/chain" }[name], name]);
+    await fp.waitForTimeout(700);
+    return place();
+  };
+  await waitText(fp, /Accept/);
+  check((await place()) === "none", "faction page with no view open: consent shows under Torn's boxes");
+  await fp.click("text=Accept");
+  await waitText(fp, /Mode: chain/);
+  for (const v of ["none", "rank", "chain", "rank", "none"]) {
+    const got = await show(v);
+    check(got === v && /Mode: chain/.test(await text(fp)), "no war: one panel in the right place, view " + v + " (" + got + ")");
+  }
+  await fp.evaluate(() => { document.querySelector('[class*="statsBox___"]').className = "statsBox___wZKyi"; });
+  t = await waitText(fp, /Mode: war/);
+  check(/Mode: war/.test(t), "war starts, seen from the faction page");
+  for (const v of ["none", "rank", "chain", "none"]) {
+    const got = await show(v);
+    check(got === v && /Mode: war/.test(await text(fp)), "war: one panel in the right place, view " + v + " (" + got + ")");
+  }
+  // Torn opens another tab of the faction page (boxes gone), then comes back.
+  await fp.evaluate(() => { window.__ul = document.querySelector("#faction_war_list_id"); window.__at = window.__ul.parentNode; window.__ul.remove(); });
+  await fp.waitForTimeout(600);
+  check((await place()) === "0 panels", "boxes gone (other faction tab): no panel left behind");
+  await fp.evaluate(() => window.__at.prepend(window.__ul));
+  await fp.waitForTimeout(600);
+  check((await place()) === "none", "boxes back: the panel is back");
+  // Another faction's page: its boxes are not ours.
+  await fp.evaluate(() => history.pushState(null, "", "/factions.php?step=profile&ID=52492"));
+  await fp.evaluate(() => document.body.append(document.createElement("p")));
+  await fp.waitForTimeout(600);
+  check((await place()) === "0 panels", "another faction's page: no panel");
+  await fp.close();
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");

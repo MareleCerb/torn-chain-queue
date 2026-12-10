@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.0
+// @version      0.9.1
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -25,7 +25,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.9.0";
+  const VERSION = "0.9.1";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -41,7 +41,7 @@
   let config = {
     catKeyStorage: ["cat_api_key_script", "cat_torn_api_key"],
     timings: { pollWaitSeconds: 50 },
-    selectors: { panelAnchor: ".faction-war", panelAnchorChain: ".chain-attacks-title" },
+    selectors: { panelAnchor: ".faction-war", panelAnchorChain: ".chain-attacks-title", panelAnchorFaction: "#faction_war_list_id, .f-war-list.war-new" },
   };
 
   // ---------- storage (Tampermonkey storage, or a prefixed localStorage fallback) ----------
@@ -1178,14 +1178,14 @@
 
     mount() {
       // Player list view: above the war list. Chain view: above Recent attacks.
-      // Chain mode (no war): chain view only. The player list view shows the panel only during a war.
+      // Faction page with neither open: right under Torn's row of war and chain boxes.
+      // Always shown, in war mode and in chain mode.
       const sel = config.selectors || {};
       const listAnchor = document.querySelector(sel.panelAnchor || ".faction-war");
       const chainAnchor = document.querySelector(sel.panelAnchorChain || ".chain-attacks-title");
-      const warHere = Readers.war(document, sel);
-      const listOk = listAnchor && (workerMode() !== "chain" || warHere);
-      const anchor = (listOk ? listAnchor : null) || chainAnchor;
-      if (!anchor) {
+      const anchor = listAnchor || chainAnchor;
+      const under = anchor ? null : factionAnchor();
+      if (!anchor && !under) {
         if (this.root && this.root.parentNode) this.root.remove();
         return false;
       }
@@ -1196,7 +1196,9 @@
         this.render();
       }
       this.applyTheme();
-      if (this.root.nextElementSibling !== anchor) anchor.parentNode.insertBefore(this.root, anchor);
+      if (under) {
+        if (under.nextElementSibling !== this.root) under.after(this.root);
+      } else if (this.root.nextElementSibling !== anchor) anchor.parentNode.insertBefore(this.root, anchor);
       return true;
     },
 
@@ -2191,15 +2193,25 @@
     ui.render();
   }
 
-  // ---------- start: only on the war page, re-attach when Torn rebuilds it ----------
-  function onWarPage() {
-    return /#\/war\//.test(location.hash) || !!document.querySelector((config.selectors && config.selectors.panelAnchor) || ".faction-war");
+  // ---------- start: on our faction page and its war and chain views, re-attach when Torn rebuilds it ----------
+
+  // Torn's row of war and chain boxes, on our own faction page only: another faction's page
+  // shows that faction's chain.
+  function factionAnchor() {
+    if (new URLSearchParams(location.search).get("step") !== "your") return null;
+    const sel = (config.selectors && config.selectors.panelAnchorFaction) || "#faction_war_list_id, .f-war-list.war-new";
+    const el = document.querySelector(sel);
+    return el && el.getClientRects().length ? el : null;
   }
 
-  // The link, the readers and the panel run on every war page view (player list and chain view).
+  function onWarPage() {
+    return /#\/war\//.test(location.hash) || !!factionAnchor() || !!document.querySelector((config.selectors && config.selectors.panelAnchor) || ".faction-war");
+  }
+
+  // The link, the readers and the panel run on the faction page, the player list view and the chain view.
   function tick() {
     const war = onWarPage();
-    if (war) ui.mount();
+    if (war || ui.root) ui.mount(); // also takes the panel away when its place is gone
     ui.applyTheme();
     const wanted = war && store.get("consent", null) === "accepted";
     if (wanted && !link.active) link.start();
