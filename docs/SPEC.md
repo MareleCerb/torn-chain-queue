@@ -125,7 +125,23 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 - Members: on their own cards, "Outside" (when on an enemy) and remove. Nothing on other cards.
 - Leader, Full control and Chain watchers: on every card, a target dropdown (Outside + enemies, unavailable ones marked), up/down arrows, remove. Drag and drop on desktop. "Add to queue" by player name, "Clear queue".
 - Remove and Clear need a second tap within 3 s (no browser pop-ups).
-- The panel waits to redraw while someone uses a dropdown, types, or drags, then redraws right after.
+- Redraw (v0.9.4): text boxes, sliders and an open dropdown stay in place while the rest is redrawn around them. Only a drag holds the panel back; it redraws right after.
+
+### Phones (v0.9.4)
+
+- When: Torn PDA, or a device whose main input is a finger. One class on the panel: `cq-touch`. PC keeps its layout, drag and drop and hover labels.
+- Card, closed: drag handle (Full control and Chain watchers), hit number, name and target, time estimate, chevron. The target goes under the name when both do not fit. Warning tags on a second line.
+- Card, open (tap it): target dropdown on its own row (war mode), then Move up, Move down, Move to top, Remove. Members: Outside (war mode) and Remove, on their own cards only. Cards with no action do not open.
+- One card open at a time. It stays open through live updates and moves, and closes if the card leaves the queue. Buttons that cannot be used are off but stay visible.
+- Drag handle: press and drag. The others make room, the page scrolls near the top and bottom of the screen. One message on drop. Refused: the card goes back. Live updates wait during the drag. Leaving the page cancels it. No handle on empty slots, the + slot and claimed bonus cards.
+- Buttons at least 44x44 px, text in boxes 16 px. Clear queue kept apart.
+- No `title` anywhere (Android leaves hover labels stuck on the screen): `aria-label` instead.
+
+### Reorder animation (v0.9.4)
+
+- The order changes: cards slide to their new place (300 ms), for everyone. Cards joining or leaving do not slide.
+- A card moved by hand glows gold for 1.2 s, for everyone (`lastMove`).
+- Nothing on the first draw or after a pause. Reduced motion on the device: no slide, the gold still shows.
 
 ## Owner decisions (2026-12-05, do not ask again)
 
@@ -181,6 +197,11 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Chain goal (2026-12-09) | Not wanted |
 | Tabbed away (2026-12-10) | The whole script is dead when the page is not in view. No beep in the background, on purpose (Torn rules) |
 | Where the panel shows (2026-12-10) | Faction page and chain view, at all times, war or not, whatever the mode |
+| Phone cards (2026-12-10) | Tap a card to open its buttons |
+| Drag on phones (2026-12-10) | Small handle on the far left of each card, phones only |
+| Reorder animation (2026-12-10) | Everyone sees it |
+| Adding a player (2026-12-10) | Faction members only, never "add anyway". Postponed until after the war, see ROADMAP |
+| Second Torn API call, new terms, Chain watchers by position (2026-12-10) | Postponed until after the war, see ROADMAP. Not built in v0.9.4 |
 
 ## Card styles
 
@@ -335,6 +356,7 @@ Leaders also receive `settings: { grants, positions, names }` in every state (po
 Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (available first) for the target dropdown, and `health: [{ part, by, ago }]` (page parts some member could not read).
 Leaders also receive `usage: { day, worker, durable, writes, hours[24], pacePerHour, endOfDay, resetAt, limits, prev }` for the Settings screen.
 Everyone receives `seen: { calls, targets, hosp, hits, missing, mode, warAgo }`: what the worker already knows from the page (calls as one string, enemy statuses, hospital seconds left, newest hit keys, flagged page parts, the mode, seconds since a member last said "war is on").
+Everyone receives `lastMove: { id, n }` (or null): the last card moved by hand. `n` goes up by one at each accepted reorder; the script glows once per new `n`.
 Everyone receives `mode` (`"war"` or `"chain"`). In chain mode `chain.nextBonus` is the next number from `bonusHits` and `claimer` is null.
 Leaders and Chain watchers also receive `online: [names]` for "Who's on". Full control also receives `users: [{ name, ago }]` (logged in during the last 24 h). `chain.standby` is true when no chain is running. Enemies are not sent in chain mode.
 

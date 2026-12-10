@@ -14,6 +14,8 @@ const players = {
   NNNNNNNNNNNNNNNN: { player_id: 13, name: "Mo", faction: { faction_id: 97000, faction_name: "Chain Test", position: "Member" } },
   OOOOOOOOOOOOOOOO: { player_id: 14, name: "Pip", faction: { faction_id: 97000, faction_name: "Chain Test", position: "Member" } },
   PPPPPPPPPPPPPPPP: { player_id: 15, name: "Lumi", faction: { faction_id: 98000, faction_name: "Light Test", position: "Leader" } },
+  QQQQQQQQQQQQQQQQ: { player_id: 16, name: "Thumb", faction: { faction_id: 99000, faction_name: "Touch Test", position: "Leader" } },
+  RRRRRRRRRRRRRRRR: { player_id: 17, name: "Finger", faction: { faction_id: 99000, faction_name: "Touch Test", position: "Member" } },
   CCCCCCCCCCCCCCCC: { player_id: 3, name: "Loner", faction: { faction_id: 0, position: "None" } },
 };
 // Budget test: 20 members of faction 90000, keys M000000000000001 to M000000000000020 (the first one is Leader).

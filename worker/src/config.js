@@ -3,10 +3,10 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-10.3",
+  version: "2026-12-10.4",
 
   // Newest member script. "Check for updates" in Settings compares with this. Bump it with every script release.
-  latestScript: "0.9.3",
+  latestScript: "0.9.4",
 
   // Oldest member script allowed. Scripts before 0.9.2 kept working in a background tab, which Torn does not allow.
   minScript: "0.9.2",

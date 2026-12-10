@@ -114,6 +114,7 @@ export function initialState() {
     lastActivity: null,
     mode: "chain",
     warSeenAt: null,
+    lastMove: null, // last card moved by hand: { id, n }, n goes up by one each time
   };
 }
 
@@ -487,6 +488,8 @@ function applyAdmin(state, ev, player) {
       const before = regular[to];
       const at = before ? state.slots.indexOf(before) : state.slots.length;
       state.slots.splice(at, 0, slot);
+      // Scripts make this card glow, once per new n.
+      state.lastMove = { id: slot.id, n: ((state.lastMove && state.lastMove.n) || 0) + 1 };
       return null;
     }
     case "add": {
@@ -515,6 +518,7 @@ function applyAdmin(state, ev, player) {
       fresh.health = state.health || {};
       fresh.mode = state.mode || "chain";
       fresh.warSeenAt = state.warSeenAt || null;
+      fresh.lastMove = state.lastMove || null;
       Object.assign(state, fresh);
       return null;
     }
@@ -666,6 +670,7 @@ function fingerprint(state) {
     state.health,
     state.mode,
     state.warSeenAt,
+    state.lastMove || null,
   ]);
 }
 
@@ -849,6 +854,7 @@ export function view(state, me, now, config) {
     queued,
     full,
     slots: cards,
+    lastMove: state.lastMove || null,
     bonus: bonus ? { n: bonus.bonusN, owner: bonus.owner } : null,
     you: me ? { name: me.name, role: me.role } : null,
     // Leader and Chain watchers pick a card's target from this list (plus Outside).

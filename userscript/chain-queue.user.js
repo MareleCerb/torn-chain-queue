@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.3
+// @version      0.9.4
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -26,7 +26,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.9.3";
+  const VERSION = "0.9.4";
   const TAG = "[ChainQueue]";
 
   // One copy per page. Two copies would fight over the panel's spot forever and freeze the page.
@@ -128,7 +128,9 @@
     openRequests.clear();
     audio.kill();
     lastState = null;
+    ui.cancelDrag();
     ui.dragging = false;
+    ui.forgetOrder(); // back from a pause: no slide and no glow
     ui.phase = "paused";
     ui.info = null;
     ui.render(true);
@@ -1033,10 +1035,43 @@
   }
 
   // ---------- UI ----------
+  // Phone layout: Torn PDA, or a device whose main input is a finger. PC keeps its own layout.
+  function touchMode() {
+    return isPDA || window.matchMedia("(pointer: coarse)").matches;
+  }
+  function reducedMotion() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  // Puts these nodes inside parent, in this order. A node that is already there is not taken out and put back,
+  // so a box someone types in keeps its focus and an open dropdown stays open.
+  function place(parent, nodes) {
+    const list = nodes.filter((n) => n != null);
+    for (const kid of [...parent.childNodes]) if (!list.includes(kid)) kid.remove();
+    let at = parent.firstChild;
+    for (const n of list) {
+      if (n === at) at = at.nextSibling;
+      else parent.insertBefore(n, at);
+    }
+  }
+
+  // Updates an old card from a new one, except its dropdown: someone is using it.
+  function graft(oldEl, newEl, oldKeep, newKeep) {
+    if (oldEl === oldKeep) return;
+    for (const a of [...newEl.attributes]) oldEl.setAttribute(a.name, a.value);
+    const kept = [...oldEl.childNodes].find((k) => k.contains(oldKeep));
+    const kids = [...newEl.childNodes];
+    const twin = kids.find((k) => k.contains(newKeep));
+    graft(kept, twin, oldKeep, newKeep);
+    place(oldEl, kids.map((k) => (k === twin ? kept : k)));
+  }
+
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
       if (k === "onclick") el.addEventListener("click", v);
+      // Phones: no hover labels. Android leaves them stuck on the screen.
+      else if (k === "title" && touchMode()) el.setAttribute("aria-label", v);
       else if (k === "style") el.style.cssText = v;
       else el.setAttribute(k, v);
     }
@@ -1151,6 +1186,52 @@
 #chain-queue .cq-notice{background:var(--cq-warn-bg);border:1px solid var(--cq-warn-line);color:var(--cq-strong);padding:8px 10px;margin:0 0 8px;border-radius:4px;line-height:1.5}
 #chain-queue .cq-keep{color:var(--cq-gold-text);font-size:11px;margin:0 0 6px}
 #chain-queue .cq-pausedtag{color:var(--cq-gold-text);font-size:11px;font-weight:700}
+#chain-queue.cq-touch .cq-head{min-height:44px;padding:0 4px 0 10px}
+#chain-queue.cq-touch .cq-headr{min-width:0;gap:4px}
+#chain-queue.cq-touch .cq-hint,#chain-queue.cq-touch .cq-pausedtag{padding:8px 4px;text-align:right}
+#chain-queue.cq-touch .cq-hint{min-height:44px;display:flex;align-items:center}
+#chain-queue.cq-touch button{min-height:44px;min-width:44px;font-size:14px;touch-action:manipulation}
+#chain-queue.cq-touch .cq-headr button.cq-sound{font-size:16px;padding:0;background:none;border:none}
+#chain-queue.cq-touch select,#chain-queue.cq-touch input[type=text],#chain-queue.cq-touch textarea{font-size:16px;width:100%;max-width:none;min-height:44px;padding:8px 10px}
+#chain-queue.cq-touch textarea{min-height:72px}
+#chain-queue.cq-touch .cq-toggles .cq-seg{display:flex}
+#chain-queue.cq-touch .cq-seg span[role=button]{flex:1 1 0;min-height:44px;display:flex;align-items:center;justify-content:center;font-size:12px}
+#chain-queue.cq-touch label{min-height:44px;gap:10px}
+#chain-queue.cq-touch input[type=checkbox]{width:24px;height:24px}
+#chain-queue.cq-touch .cq-range{flex-wrap:wrap;gap:0 8px}
+#chain-queue.cq-touch .cq-range span:first-child{flex:1 1 auto}
+#chain-queue.cq-touch .cq-range b{order:2}
+#chain-queue.cq-touch input[type=range]{order:3;flex:1 0 100%;height:44px}
+#chain-queue.cq-touch input[type=range]::-webkit-slider-thumb{width:26px;height:26px;margin-top:-12px}
+#chain-queue.cq-touch input[type=range]::-moz-range-thumb{width:26px;height:26px}
+#chain-queue.cq-touch td{overflow-wrap:anywhere}
+#chain-queue.cq-touch .cq-copy button,#chain-queue.cq-touch .cq-admin button{width:100%}
+#chain-queue.cq-touch .cq-admin{flex-direction:column;align-items:stretch;gap:8px}
+#chain-queue.cq-touch .cq-admin .cq-clear{margin-top:16px}
+#chain-queue.cq-touch .cq-card{min-height:44px;gap:0;flex-wrap:nowrap}
+#chain-queue.cq-touch .cq-tcard{flex-direction:column;align-items:stretch;justify-content:center;padding:0;border-width:1px !important}
+#chain-queue.cq-touch .cq-opens{cursor:pointer}
+#chain-queue .cq-line{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 8px;-webkit-user-select:none;user-select:none}
+#chain-queue .cq-handle,#chain-queue .cq-nohandle{flex:0 0 44px;margin:0 -8px 0 -8px}
+#chain-queue .cq-handle{height:44px;display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--cq-muted);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#chain-queue .cq-line .cq-num{min-width:0}
+#chain-queue .cq-line .cq-who{flex:1 1 0}
+#chain-queue .cq-names{display:flex;flex-wrap:wrap;align-items:center;column-gap:4px;line-height:1.35}
+#chain-queue .cq-names>span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chain-queue .cq-names .cq-tgt a{padding:6px 0}
+#chain-queue .cq-tchev{flex:0 0 12px;text-align:center;color:var(--cq-chev);transition:transform .15s}
+#chain-queue .cq-opened .cq-tchev{transform:rotate(180deg)}
+#chain-queue .cq-opened .cq-names>span{white-space:normal;overflow-wrap:anywhere}
+#chain-queue .cq-tags{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px 6px 8px}
+#chain-queue .cq-tags .cq-badge{margin:0}
+#chain-queue .cq-more{padding:0 8px 8px;cursor:default}
+#chain-queue .cq-more select{margin:0 0 8px}
+#chain-queue .cq-tbtns{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+#chain-queue.cq-touch .cq-tbtns button{margin:0;padding:4px 1px;min-height:52px;font-size:11px;line-height:1.2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+#chain-queue .cq-tbtns .cq-ico{font-size:14px;line-height:1}
+#chain-queue .cq-tbtns button:disabled{opacity:.35;cursor:default}
+#chain-queue .cq-dragging .cq-card{transition:transform .15s}
+#chain-queue .cq-dragging .cq-card.cq-dragged{transition:none;position:relative;z-index:5;box-shadow:0 4px 14px rgba(0,0,0,.6),0 0 0 2px var(--cq-gold);opacity:.95}
 #chain-queue.cq-risk{animation:cq-risk .9s ease-in-out infinite}
 @keyframes cq-risk{0%,100%{border-color:var(--cq-risk,#e03131);box-shadow:0 0 0 2px var(--cq-risk,#e03131);background:color-mix(in srgb,var(--cq-risk,#e03131) 28%,var(--cq-base))}50%{border-color:var(--cq-line);box-shadow:none;background:var(--cq-base)}}
 `;
@@ -1268,8 +1349,23 @@
     ui.render();
   }
 
+  const SLIDE_MS = 300;
+  const GLOW_MS = 1200;
+
   const ui = {
     root: null,
+    bodyEl: null, // these parts stay in the page between redraws
+    cardsEl: null,
+    copyEl: null,
+    settingsEl: null,
+    adminBarEl: null,
+    openCard: null, // phones: id of the card whose buttons are open
+    drag: null, // phones: the drag in progress
+    order: null, // card ids as last drawn
+    moveSeen: null, // last "moved by hand" counter drawn
+    slideEnd: 0,
+    slideBack: false,
+    glow: null,
     phase: "idle",
     info: null,
     showSettings: false,
@@ -1335,12 +1431,10 @@
       this.render();
     },
 
-    // Wait while someone picks in a dropdown, types, or drags a card: a live update must not
-    // wipe what they are doing. The panel redraws as soon as they finish.
+    // Only a card being dragged holds the panel back. Text boxes and dropdowns never do:
+    // they stay in place while the rest is redrawn around them.
     busy() {
-      if (this.dragging) return true;
-      const a = document.activeElement;
-      return !!(this.root && a && this.root.contains(a) && /^(SELECT|INPUT|TEXTAREA)$/.test(a.tagName));
+      return !!this.dragging;
     },
 
     // Chain under 10 (or no chain): closed unless the member opened it. From 10: as the member left it.
@@ -1367,6 +1461,7 @@
       this.pendingRender = false;
       this.drawn = true;
       this.root.classList.toggle("cq-light", lightMode());
+      this.root.classList.toggle("cq-touch", touchMode());
       const collapsed = this.isCollapsed();
       this.wasSmall = this.small();
       const st = this.phase === "live" ? lastState : null;
@@ -1384,9 +1479,71 @@
         right
       );
       this.root.classList.toggle("cq-open", !collapsed);
-      this.root.replaceChildren(head);
-      if (!collapsed) this.root.append(h("div", { class: "cq-body" }, this.body()));
+      if (!this.bodyEl) this.bodyEl = h("div", { class: "cq-body" });
+      const before = this.cardSpots();
+      if (!collapsed) place(this.bodyEl, this.body());
+      place(this.root, [head, collapsed ? null : this.bodyEl]);
+      this.showMoves(st, collapsed, before);
       checkAlerts();
+    },
+
+    // ---------- reorder animation ----------
+    // Where each card is on the screen now, from the top of the list.
+    cardSpots() {
+      const spots = new Map();
+      if (!this.cardsEl || !this.cardsEl.isConnected) return spots;
+      const top = this.cardsEl.getBoundingClientRect().top;
+      for (const el of this.cardsEl.querySelectorAll(".cq-card[data-id]")) {
+        spots.set(el.getAttribute("data-id"), el.getBoundingClientRect().top - top);
+      }
+      return spots;
+    },
+    forgetOrder() {
+      this.order = null;
+      this.moveSeen = null;
+      this.slideEnd = 0;
+      this.glow = null;
+    },
+    // The order changed: cards slide from their old place. A card moved by hand glows gold.
+    // Nothing on the first draw or after a pause. A redraw in the middle goes on from where it was.
+    showMoves(st, collapsed, before) {
+      const now = Date.now();
+      if (!st) return this.forgetOrder();
+      const moved = st.lastMove || { id: null, n: 0 };
+      if (this.moveSeen != null && moved.n !== this.moveSeen && moved.id) this.glow = { id: moved.id, at: now };
+      this.moveSeen = moved.n;
+
+      const order = st.slots.filter((c) => c.id).map((c) => c.id);
+      const old = this.order;
+      this.order = order;
+      if (collapsed || !this.cardsEl) return;
+      if (old) {
+        const oldShared = old.filter((id) => order.includes(id));
+        const shared = order.filter((id) => old.includes(id));
+        if (oldShared.join() !== shared.join() || this.slideBack) this.slideEnd = now + SLIDE_MS;
+      }
+      this.slideBack = false;
+      const left = this.slideEnd - now;
+      const slide = left > 0 && !reducedMotion();
+      const glowing = this.glow && now - this.glow.at < GLOW_MS;
+      if (!slide && !glowing) return;
+      const after = this.cardSpots();
+      for (const el of this.cardsEl.querySelectorAll(".cq-card[data-id]")) {
+        const id = el.getAttribute("data-id");
+        for (const a of el.getAnimations()) if (a.id === "cq-slide" || a.id === "cq-glow") a.cancel();
+        const dy = before.has(id) ? before.get(id) - after.get(id) : 0;
+        if (slide && Math.abs(dy) >= 1) {
+          const a = el.animate([{ transform: "translateY(" + dy + "px)" }, { transform: "none" }], { duration: left, easing: "ease-out" });
+          a.id = "cq-slide";
+        }
+        if (glowing && id === this.glow.id) {
+          const on = { outline: "2px solid #E8C96A", outlineOffset: "-2px", filter: "drop-shadow(0 0 6px #C9A84C)" };
+          const off = { outline: "2px solid rgba(232,201,106,0)", outlineOffset: "-2px", filter: "drop-shadow(0 0 0 rgba(201,168,76,0))" };
+          const a = el.animate(reducedMotion() ? [on, on] : [on, { ...on, offset: 0.6 }, off], { duration: GLOW_MS });
+          a.id = "cq-glow";
+          a.currentTime = now - this.glow.at;
+        }
+      }
     },
 
     // Sound on/off for this member only. Browsers keep sound locked until the first tap on the page.
@@ -1542,12 +1699,14 @@
         else {
           this.userEl = null;
           this.adminEl = null;
+          this.settingsEl = null;
         }
         if (st.health && st.health.length) out.push(this.healthWarning(st.health));
         out.push(this.chainBar(st));
         out.push(this.cards(st, you, admin));
         out.push(this.copyBar(st));
         if (admin) out.push(this.adminBar());
+        else this.adminBarEl = null;
       }
       if (this.flashMsg) out.push(h("div", { class: "cq-flash" }, this.flashMsg));
       // Connection and reader details: not shown to players, kept in the page for checks and tests.
@@ -1617,13 +1776,21 @@
     },
 
     cards(st, you, admin) {
-      const list = h("div", { class: "cq-cards" });
+      const list = [];
       const regular = st.slots.filter((c) => c.id && !c.pinned);
       const lc = liveChain(st);
       const eta = !st.full && !lc.standby ? lc.timer : null;
-      st.slots.forEach((card, i) => list.append(this.card(card, i, you, admin, regular, eta, st.mode === "chain")));
+      const touch = touchMode();
+      const canOpen = (c) => !!c.id && (admin || (!!c.owner && c.owner === you.name));
+      if (this.openCard && !st.slots.some((c) => c.id === this.openCard && canOpen(c))) this.openCard = null;
+      st.slots.forEach((card, i) => {
+        const el = touch
+          ? this.touchCard(card, i, you, admin, regular, eta, st.mode === "chain")
+          : this.card(card, i, you, admin, regular, eta, st.mode === "chain");
+        list.push(this.holdDropdown(el));
+      });
       if (st.full) {
-        list.append(
+        list.push(
           h(
             "div",
             { class: "cq-card cq-full", style: styleCss(["queueFull"]) },
@@ -1632,14 +1799,30 @@
         );
       }
       // + slot: always there, nobody is ever blocked. Outside a war every hit is a plain hit.
-      list.append(
+      list.push(
         h(
           "div",
           { class: "cq-card cq-plus", style: styleCss(["plus"]), onclick: () => act({ type: "join" }) },
           st.mode === "chain" ? "+ Take a spot" : "+ Take a spot (Outside target)"
         )
       );
-      return list;
+      if (!this.cardsEl) this.cardsEl = h("div", { class: "cq-cards" });
+      place(this.cardsEl, list);
+      return this.cardsEl;
+    },
+
+    // Someone is picking in this card's dropdown: keep it, refresh the rest of the card.
+    // The dropdown itself is redrawn when they are done.
+    holdDropdown(el) {
+      const sel = document.activeElement;
+      const id = el.getAttribute("data-id");
+      if (!id || !sel || sel.tagName !== "SELECT" || !this.cardsEl || !this.cardsEl.contains(sel)) return el;
+      const old = sel.closest(".cq-card");
+      const fresh = el.querySelector("select");
+      if (!old || old.getAttribute("data-id") !== id || !fresh) return el;
+      graft(old, el, sel, fresh);
+      this.pendingRender = true;
+      return old;
     },
 
     card(card, i, you, admin, regular, timer, chainMode) {
@@ -1647,33 +1830,11 @@
       const mine = !!card.owner && card.owner === you.name;
       const order = ["normal", "empty", "bonus", "targetBusy", "taken", "lost", "afk", "outsideNeeded"];
       const el = h("div", { class: "cq-card", "data-i": i, style: styleCss(order.filter((k) => k === "normal" || f.has(k))) });
+      if (card.id) el.setAttribute("data-id", card.id);
       el.append(h("div", { class: "cq-num" }, "#" + card.n));
 
-      const needed = chainMode ? "Hit needed" : "Outside hit needed";
-      const who = h("div", { class: "cq-who" });
-      if (!card.id) {
-        who.append(f.has("outsideNeeded") ? h("b", {}, needed + ": anyone can take it") : "Open slot");
-      } else {
-        who.append(h("span", { class: mine ? "cq-owner cq-mine" : "cq-owner" }, card.owner + (mine ? " (you)" : "")));
-        let target = null;
-        if (card.target === "outside") target = chainMode ? null : "Outside";
-        else if (card.target && card.target.name) {
-          target = h(
-            "a",
-            { href: "https://www.torn.com/profiles.php?XID=" + card.target.id, target: "_blank", rel: "noopener" },
-            card.target.name
-          );
-        } else target = "no target";
-        if (target) who.append(h("span", { class: "cq-tgt" }, " on ", target));
-        if (f.has("outsideNeeded")) who.append(badge(needed, true));
-      }
-      if (f.has("bonus")) who.append(badge("Bonus", true));
-      if (f.has("targetBusy")) who.append(busyBadge(card));
-      if (f.has("grace")) who.append(badge("re-call within " + Math.ceil((card.graceMs || 0) / 1000) + " s"));
-      if (f.has("taken")) who.append(badge("taken by " + card.takenBy));
-      if (f.has("lost")) who.append(badge("Lost vs " + card.lostVs));
-      if (f.has("afk")) who.append(badge(styleBadge("afk") || "AFK"));
-      el.append(who);
+      const { main, badges } = this.cardText(card, f, mine, chainMode);
+      el.append(h("div", { class: "cq-who" }, main, badges));
 
       if (timer != null) el.append(h("span", { class: "cq-eta", "data-k": i }, "~" + fmt(etaFor(i, timer))));
 
@@ -1683,13 +1844,13 @@
         if (admin) {
           // Chain mode: every target is Outside, so there is nothing to pick.
           if (!chainMode) acts.append(this.targetPicker(card));
-          if (ri > 0) acts.append(h("button", { title: "Move up", onclick: () => reorder(card.id, ri - 1) }, "▲"));
-          if (ri >= 0 && ri < regular.length - 1) acts.append(h("button", { title: "Move down", onclick: () => reorder(card.id, ri + 1) }, "▼"));
+          if (ri > 0) acts.append(h("button", { title: "Move up", onclick: () => moveCard(card.id, -1) }, "▲"));
+          if (ri >= 0 && ri < regular.length - 1) acts.append(h("button", { title: "Move down", onclick: () => moveCard(card.id, 1) }, "▼"));
         } else if (mine && !chainMode && card.target !== "outside") {
           acts.append(h("button", { onclick: () => act({ type: "setTarget", slotId: card.id, target: "outside" }) }, "Outside"));
         }
         if (admin || mine) acts.append(twoTap("✕", "Remove?", () => act({ type: "leave", slotId: card.id })));
-        // Drag to reorder (desktop). Torn PDA uses the arrows.
+        // Drag to reorder (PC). Phones have a handle instead (touchCard).
         if (admin && ri >= 0) {
           el.setAttribute("draggable", "true");
           el.addEventListener("dragstart", (e) => {
@@ -1712,12 +1873,225 @@
             el.classList.remove("cq-over");
             const id = this.dragging;
             this.dragging = null;
-            if (id && id !== card.id) reorder(id, ri);
+            const to = movable().indexOf(card.id);
+            if (id && id !== card.id && to >= 0) reorder(id, to);
           });
         }
       }
       el.append(acts);
       return el;
+    },
+
+    // What a card says: player and target, then the tags.
+    cardText(card, f, mine, chainMode) {
+      const needed = chainMode ? "Hit needed" : "Outside hit needed";
+      const main = [];
+      const badges = [];
+      if (!card.id) {
+        main.push(f.has("outsideNeeded") ? h("b", {}, needed + ": anyone can take it") : document.createTextNode("Open slot"));
+      } else {
+        main.push(h("span", { class: mine ? "cq-owner cq-mine" : "cq-owner" }, card.owner + (mine ? " (you)" : "")));
+        let target = null;
+        if (card.target === "outside") target = chainMode ? null : "Outside";
+        else if (card.target && card.target.name) {
+          target = h(
+            "a",
+            { href: "https://www.torn.com/profiles.php?XID=" + card.target.id, target: "_blank", rel: "noopener" },
+            card.target.name
+          );
+        } else target = "no target";
+        if (target) main.push(h("span", { class: "cq-tgt" }, " on ", target));
+        if (f.has("outsideNeeded")) badges.push(badge(needed, true));
+      }
+      if (f.has("bonus")) badges.push(badge("Bonus", true));
+      if (f.has("targetBusy")) badges.push(busyBadge(card));
+      if (f.has("grace")) badges.push(badge("re-call within " + Math.ceil((card.graceMs || 0) / 1000) + " s"));
+      if (f.has("taken")) badges.push(badge("taken by " + card.takenBy));
+      if (f.has("lost")) badges.push(badge("Lost vs " + card.lostVs));
+      if (f.has("afk")) badges.push(badge(styleBadge("afk") || "AFK"));
+      return { main, badges };
+    },
+
+    // ---------- phones ----------
+    // A card on a phone: one line. Tap it to open its buttons, always in the same place.
+    touchCard(card, i, you, admin, regular, timer, chainMode) {
+      const f = new Set(card.flags || []);
+      const mine = !!card.owner && card.owner === you.name;
+      const order = ["normal", "empty", "bonus", "targetBusy", "taken", "lost", "afk", "outsideNeeded"];
+      const opens = !!card.id && (admin || mine);
+      const open = opens && this.openCard === card.id;
+      const ri = card.id ? regular.findIndex((c) => c.id === card.id) : -1;
+      const el = h("div", {
+        class: "cq-card cq-tcard" + (opens ? " cq-opens" : "") + (open ? " cq-opened" : ""),
+        "data-i": i,
+        style: styleCss(order.filter((k) => k === "normal" || f.has(k))),
+      });
+      if (card.id) el.setAttribute("data-id", card.id);
+      if (ri >= 0) el.setAttribute("data-movable", "");
+
+      const { main, badges } = this.cardText(card, f, mine, chainMode);
+      const line = h("div", { class: "cq-line" });
+      if (admin) line.append(ri >= 0 ? this.handle(card.id) : h("span", { class: "cq-nohandle" }));
+      line.append(h("div", { class: "cq-num" }, "#" + card.n), h("div", { class: card.id ? "cq-who cq-names" : "cq-who" }, main));
+      if (timer != null) line.append(h("span", { class: "cq-eta", "data-k": i }, "~" + fmt(etaFor(i, timer))));
+      line.append(h("span", { class: "cq-tchev" }, opens ? "▾" : ""));
+      el.append(line);
+      if (badges.length) el.append(h("div", { class: "cq-tags" }, badges));
+
+      if (opens) {
+        el.addEventListener("click", (e) => {
+          if (e.target.closest("a,button,select,.cq-handle,.cq-more")) return;
+          this.openCard = this.openCard === card.id ? null : card.id;
+          this.render();
+        });
+      }
+      if (!open) return el;
+
+      // Off buttons stay visible, so nothing shifts.
+      const btn = (icon, label, on, action) => {
+        const b = h("button", { onclick: action }, h("span", { class: "cq-ico" }, icon), label);
+        b.disabled = !on;
+        return b;
+      };
+      const more = h("div", { class: "cq-more" });
+      const row = h("div", { class: "cq-tbtns" });
+      if (admin) {
+        if (!chainMode) more.append(this.targetPicker(card));
+        row.append(
+          btn("▲", "Move up", ri > 0, () => moveCard(card.id, -1)),
+          btn("▼", "Move down", ri >= 0 && ri < regular.length - 1, () => moveCard(card.id, 1)),
+          btn("⤒", "Move to top", ri > 0, () => moveCard(card.id, -Infinity))
+        );
+      } else if (!chainMode) {
+        row.append(btn("◎", "Outside", card.target !== "outside", () => act({ type: "setTarget", slotId: card.id, target: "outside" })));
+      }
+      row.append(twoTap("Remove", "Remove?", () => act({ type: "leave", slotId: card.id }), "✕"));
+      more.append(row);
+      el.append(more);
+      return el;
+    },
+
+    handle(id) {
+      const el = h("span", { class: "cq-handle", role: "button", "aria-label": "Drag to move" }, "⠿");
+      el.addEventListener("pointerdown", (e) => this.startDrag(e, id));
+      el.addEventListener("contextmenu", (e) => e.preventDefault());
+      return el;
+    },
+
+    // Press the handle and drag the card. The other cards make room, the page scrolls near the edges.
+    startDrag(e, id) {
+      if (this.dragging || !e.isPrimary || e.button !== 0 || !alive()) return;
+      const el = e.target.closest(".cq-card");
+      if (!el || !this.cardsEl || !this.cardsEl.contains(el)) return;
+      e.preventDefault();
+      const gap = 5;
+      const cards = [...this.cardsEl.querySelectorAll(".cq-card[data-id]")].map((c) => {
+        const r = c.getBoundingClientRect();
+        return { el: c, id: c.getAttribute("data-id"), movable: c.hasAttribute("data-movable"), mid: r.top + r.height / 2 + window.scrollY, h: r.height };
+      });
+      const from = cards.findIndex((c) => c.id === id);
+      const d = { id, el, cards, from, at: from, pointer: e.pointerId, y: e.clientY, startY: e.clientY + window.scrollY, raf: 0 };
+      this.dragging = id;
+      this.drag = d;
+      el.classList.add("cq-dragged");
+      this.cardsEl.classList.add("cq-dragging");
+
+      const move = () => {
+        const dy = d.y + window.scrollY - d.startY;
+        el.style.transform = "translateY(" + dy + "px)";
+        const me = cards[from];
+        const finger = d.y + window.scrollY;
+        let at = 0;
+        cards.forEach((c, k) => {
+          if (k !== from && c.mid < finger) at++;
+        });
+        d.at = at;
+        cards.forEach((c, k) => {
+          if (k === from) return;
+          const shift = k > from && k <= at ? -(me.h + gap) : k < from && k >= at ? me.h + gap : 0;
+          c.el.style.transform = shift ? "translateY(" + shift + "px)" : "";
+        });
+      };
+      const onMove = (ev) => {
+        if (ev.pointerId !== d.pointer) return;
+        if (!alive()) return;
+        d.y = ev.clientY;
+        move();
+      };
+      const onUp = (ev) => {
+        if (ev.pointerId !== d.pointer) return;
+        if (!alive()) return; // the page is not in view: the drag was just cancelled
+        this.drop();
+      };
+      const onCancel = (ev) => {
+        if (ev.pointerId !== d.pointer) return;
+        this.cancelDrag();
+        this.render();
+      };
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+      document.addEventListener("pointercancel", onCancel);
+      d.stop = () => {
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+        document.removeEventListener("pointercancel", onCancel);
+        cancelAnimationFrame(d.raf);
+      };
+      // Near the top or bottom of the screen: scroll, as long as there is more queue that way.
+      const edge = () => {
+        if (this.drag !== d || !alive()) return;
+        const box = this.cardsEl.getBoundingClientRect();
+        let step = 0;
+        if (d.y < 80 && box.top < 80) step = -Math.ceil((80 - d.y) / 8);
+        else if (d.y > window.innerHeight - 80 && box.bottom > window.innerHeight - 40) step = Math.ceil((d.y - window.innerHeight + 80) / 8);
+        if (step) {
+          window.scrollBy({ top: step, left: 0, behavior: "instant" });
+          move();
+        }
+        d.raf = requestAnimationFrame(edge);
+      };
+      d.raf = requestAnimationFrame(edge);
+    },
+
+    // The finger is up: send the move once. The card waits there for the answer.
+    async drop() {
+      const d = this.drag;
+      if (!d) return;
+      d.stop();
+      this.drag = null;
+      const ids = movable();
+      let to = -1;
+      if (d.at !== d.from && ids.includes(d.id)) {
+        // The queue may have changed during the drag: aim for the card that should come right after.
+        const others = d.cards.filter((c) => c.id !== d.id);
+        const rest = ids.filter((x) => x !== d.id);
+        const next = others.slice(d.at).find((c) => rest.includes(c.id));
+        to = next ? rest.indexOf(next.id) : rest.length;
+        if (to === ids.indexOf(d.id)) to = -1;
+      }
+      if (to >= 0) {
+        const r = await reorder(d.id, to);
+        const end = Date.now() + 2000;
+        while (r && r.ok && this.dragging === d.id && lastState && lastState.version < r.version && Date.now() < end) {
+          await new Promise((ok) => setTimeout(ok, 40));
+          if (!alive()) return;
+        }
+      }
+      if (this.dragging !== d.id || this.drag) return; // the member left the page meanwhile
+      this.endDrag();
+      this.render();
+    },
+    // Stop the drag without moving anything.
+    cancelDrag() {
+      if (!this.drag) return;
+      this.drag.stop();
+      this.drag = null;
+      this.endDrag();
+    },
+    endDrag() {
+      this.dragging = null;
+      this.slideBack = true; // cards slide from where the drag left them
+      if (this.cardsEl) this.cardsEl.classList.remove("cq-dragging");
     },
 
     // Leader and Chain watchers: any card's target, from the enemy list or Outside.
@@ -1750,12 +2124,15 @@
 
     // Copy the queue as one line, to paste in faction chat by hand. Chain Queue never writes in the chat.
     copyBar(st) {
-      return h(
-        "div",
-        { class: "cq-copy" },
+      if (!this.copyEl) this.copyEl = h("div", { class: "cq-copy" });
+      // The line to copy by hand stays in place while it is shown: a redraw must not unselect it.
+      if (this.copyLine == null) this.copyInput = null;
+      else if (!this.copyInput || this.copyInput.value !== this.copyLine) this.copyInput = copyBox(this.copyLine);
+      place(this.copyEl, [
         h("button", { class: "cq-copy-btn", title: "Copy the queue to paste in faction chat", onclick: () => copyQueue(st) }, "📋 Copy queue"),
-        this.copyLine != null ? copyBox(this.copyLine) : null
-      );
+        this.copyInput,
+      ]);
+      return this.copyEl;
     },
 
     // Full control and Chain watchers: who has the panel open right now.
@@ -1786,44 +2163,52 @@
     },
 
     // Leader and Chain watchers: add a player, clear the queue.
+    // Built once: a live update must not wipe a name someone is typing.
     adminBar() {
       const known = new Set(store.get("members", []));
       const st = lastState || {};
       if (st.settings) for (const n of st.settings.names) known.add(n);
-      const listId = "cq-member-list";
-      const input = h("input", { type: "text", placeholder: "Player name", list: listId, size: "14" });
-      const add = () => {
-        const owner = input.value.trim();
-        if (!owner) return;
-        input.value = "";
-        input.blur();
-        act({ type: "admin", action: "add", owner });
-      };
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") add();
-      });
-      return h(
-        "div",
-        { class: "cq-admin" },
-        h("datalist", { id: listId }, [...known].sort().map((n) => h("option", { value: n }))),
-        input,
-        h("button", { onclick: add }, "Add to queue"),
-        twoTap("Clear queue", "Clear all cards?", () => act({ type: "admin", action: "clear" }))
-      );
+      const options = [...known].sort();
+      if (!this.adminBarEl) {
+        const listId = "cq-member-list";
+        const input = h("input", { type: "text", placeholder: "Player name", list: listId, size: "14" });
+        const add = () => {
+          const owner = input.value.trim();
+          if (!owner) return;
+          input.value = "";
+          input.blur();
+          act({ type: "admin", action: "add", owner });
+        };
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") add();
+        });
+        const clear = twoTap("Clear queue", "Clear all cards?", () => act({ type: "admin", action: "clear" }));
+        clear.classList.add("cq-clear");
+        this.adminBarEl = h("div", { class: "cq-admin" }, h("datalist", { id: listId }), input, h("button", { onclick: add }, "Add to queue"), clear);
+        this.namesKey = null;
+      }
+      const key = options.join();
+      if (key !== this.namesKey) {
+        this.namesKey = key;
+        this.adminBarEl.querySelector("datalist").replaceChildren(...options.map((n) => h("option", { value: n })));
+      }
+      return this.adminBarEl;
     },
 
     // Settings for everyone. Full control also gets the admin part (powers, mode, server usage).
     // The parts with inputs are built once while Settings is open: live updates must not wipe them.
     settingsPanel(st) {
       if (!this.userEl) this.userEl = this.userSettings();
-      const box = h("div", { class: "cq-sec cq-settings" }, this.userEl);
+      if (!this.settingsEl) this.settingsEl = h("div", { class: "cq-sec cq-settings" });
+      const parts = [this.userEl];
       if (st.settings) {
         if (!this.adminEl) this.adminEl = this.adminSettings(st.settings);
-        box.append(this.adminEl, this.modeLine());
-        if (st.usage) box.append(this.usage(st.usage, st.asOf));
+        parts.push(this.adminEl, this.modeLine());
+        if (st.usage) parts.push(this.usage(st.usage, st.asOf));
       }
-      box.append(this.footer());
-      return box;
+      parts.push(this.footer());
+      place(this.settingsEl, parts);
+      return this.settingsEl;
     },
 
     // Sound on/off, alert times, sound test. Saved on this device only.
@@ -2082,24 +2467,27 @@
   }
 
   // A button that needs a second tap within 3 s (no browser dialogs).
-  function twoTap(label, sure, action) {
-    const b = h("button", { class: "cq-x" }, label);
+  function twoTap(label, sure, action, icon) {
+    const text = h("span", {}, label);
+    const b = h("button", { class: "cq-x" }, icon ? h("span", { class: "cq-ico" }, icon) : null, text);
     let armed = false;
     let timer = null;
+    const reset = () => {
+      armed = false;
+      text.textContent = label;
+      b.classList.remove("cq-armed");
+    };
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!armed) {
         armed = true;
-        b.textContent = sure;
+        text.textContent = sure;
         b.classList.add("cq-armed");
-        timer = setTimeout(() => {
-          armed = false;
-          b.textContent = label;
-          b.classList.remove("cq-armed");
-        }, 3000);
+        timer = setTimeout(reset, 3000);
         return;
       }
       clearTimeout(timer);
+      reset();
       action();
     });
     return b;
@@ -2123,10 +2511,32 @@
       r = { ok: false, error: "network" };
     }
     if (!r.ok) ui.flash(ACT_ERRORS[r.error] || "Not saved (" + r.error + ").");
+    return r;
   }
 
+  // Cards that can change place, in order (claimed bonus cards cannot).
+  function movable() {
+    return ((lastState && lastState.slots) || []).filter((c) => c.id && !c.pinned).map((c) => c.id);
+  }
+
+  // One move at a time, so quick taps arrive in order.
+  let lastReorder = Promise.resolve();
   function reorder(slotId, toIndex) {
-    act({ type: "admin", action: "reorder", slotId, toIndex });
+    lastReorder = lastReorder.then(() => act({ type: "admin", action: "reorder", slotId, toIndex }));
+    return lastReorder;
+  }
+
+  // Up (-1), down (1) or to the top. Quick taps add up, even before the worker answers the first one.
+  let tapped = { id: null, to: 0, version: null };
+  function moveCard(id, by) {
+    const ids = movable();
+    const now = ids.indexOf(id);
+    if (now < 0) return;
+    const from = tapped.id === id && tapped.version === lastState.version ? tapped.to : now;
+    const to = Math.min(ids.length - 1, Math.max(0, from + by));
+    if (to === from) return;
+    tapped = { id, to, version: lastState.version };
+    reorder(id, to);
   }
 
   // "Hashul (#413), Sk8trix (#414), KiwiGuy26 (#415)": every queued card, in order.

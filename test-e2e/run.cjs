@@ -54,7 +54,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.3\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
+  check(/Chain Queue Script v0\.9\.4\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
   check(await p.evaluate(() => {
     const box = document.querySelector("#chain-queue .cq-settings");
     return box.lastElementChild.classList.contains("cq-foot");
@@ -114,7 +114,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.3/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v0\.9\.4/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -272,7 +272,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   const marker = await cards.evaluate(() => { const s = document.querySelector("#chain-queue .cq-card select"); s.dataset.mark = "1"; return true; });
   await api("/send", mateApi.token, { type: "join" });
   await cards.waitForTimeout(800);
-  check(await cards.evaluate(() => document.querySelector("#chain-queue .cq-card select").dataset.mark === "1"), "panel waits while a dropdown is open");
+  check(await cards.evaluate(() => document.querySelector("#chain-queue .cq-card select").dataset.mark === "1"), "a live update leaves an open dropdown alone");
   await cards.evaluate(() => document.activeElement.blur());
   await cards.waitForTimeout(500);
   check(!(await cards.evaluate(() => document.querySelector("#chain-queue .cq-card select").dataset.mark)), "and redraws right after");
@@ -812,6 +812,9 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
     check(/too old: update the Chain Queue script/.test(t) && total(ov) < 12, "the real old script shows the update message and does not flood the server (" + total(ov) + " requests in 15 s)");
     await ov.close();
   }
+
+  out("--- 19. v0.9.4: phones, drag handle, reorder animation, redraw");
+  await require("./touch.cjs")({ browser, newPage, waitText, api, check, out, FIX });
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");

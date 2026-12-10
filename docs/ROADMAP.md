@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-10 (v0.9.3)
+Last update: 2026-12-10 (v0.9.4)
 
 ## Step 0: connection test (DONE)
 
@@ -162,10 +162,53 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - Known limit: 0.9.3 started before an old 0.9.2 copy on the same page shows two panels (no freeze).
 - [ ] In game: the leader updates to 0.9.3 and reloads his faction page. What starts the loop on his phone is not proven. Still freezing: get his full script list and Torn PDA version first.
 
+## v0.9.4: phones and visible moves (2026-12-10)
+
+- [x] Phone layout (Torn PDA, or a finger as main input): one-line cards, tap a card to open its buttons, big buttons and text. PC keeps its layout.
+- [x] Drag handle on the left of each card (phones, Full control and Chain watchers).
+- [x] No hover labels on phones (they stayed stuck on Android).
+- [x] Reorder animation for everyone: cards slide, a card moved by hand glows gold (`lastMove`).
+- [x] Fixed: the panel stopped redrawing while a text box or a dropdown had focus.
+- [x] Config `2026-12-10.4`, `latestScript` 0.9.4. `minScript` stays 0.9.2. Terms unchanged.
+- [x] Tests: `test-e2e/touch.cjs` (section 19), `worker/test/v094.test.js`.
+- [ ] In game, Android Torn PDA: cards, drag handle, the stuck label, the slide.
+- [ ] In game, Full control: tap Move up several times. The card moves away under the finger; tell us if that is annoying.
+
+## Postponed from v0.9.4, for after the war (owner, 2026-12-10)
+
+The owner postponed both. Ask for the owner's OK on the second Torn API call and the new terms before building.
+
+### Add a player (handoff section 6)
+
+- A "+ Add a player" button opens a list inside the panel (PC and phones). It replaces the name box. Tap again to close.
+- Search box on top, one row per faction member. A tap adds that player at the end, with Outside. The list stays open.
+- Members who are on come first, then A to Z. Tags: "on now", and "in queue x2" with the real count.
+- Real faction members only, no "add anyway". The worker refuses other names from any script version (`bad_add`, "Unknown player name.").
+- No list yet: nobody can be added by hand, show "The member list is not ready yet.". CAT calls and + Take a spot still work.
+- Where names come from: at `/login`, if the stored list is missing or over 1 h old, a second Torn API call with the same key (the faction's members), then the key is dropped. Names and positions only. The new list replaces the old one.
+- Anyone with a valid Chain Queue login also counts as a member. The call fails: the login still works, the old list stays.
+- `GET /roster`, Full control and Chain watchers only, called once each time the list opens. Not in every state. Add it to the version check in `index.js`.
+- Only logins from that version or newer trigger the call (older ones agreed to ONE call).
+- Check Torn's own API docs first (v2 has `/faction/{id}/members`; unofficial docs say a Public key is enough).
+- Terms: key row "up to two Torn API calls (your profile, and your faction's member list), then dropped". Storage row: faction member names and positions, kept until a newer list replaces them. Raise `CONSENT_VERSION` to 3. Same changes in SPEC.
+- Gap found: a login lasts 24 h, so the list could stay empty for a day after the update. Accepting the new terms must log in again.
+- Checks: a name that is not a member refused, a real one works, no list yet refused; list fetched when old, not when fresh, not for an older script, a failed call does not block the login, the key is never stored; `/roster` refused to plain members; search, add two in a row, tags, a member sees no button; everyone asked again, nothing sent before Accept.
+
+### Chain watchers by position (handoff section 7, needs the list above)
+
+- In Settings, above the Chain watchers names: one checkbox per faction position with its number of members ("Chain command (6)"). Full control only.
+- Ticked and saved: every member with that position is a Chain watcher. Unticked: they lose it, unless also listed by name.
+- Leader and Co-leader not offered. A position nobody holds is not offered. A ticked one that becomes empty stays as "(0)".
+- Position changes in Torn apply at the next list refresh.
+- No list yet: show "The member list is not ready yet.", and saving must not clear ticked positions.
+- Nothing ticked at first. New field (`watcherPositions`), not the old `grants.positions`. A save from an older script leaves it unchanged.
+- It replaces the "Chain watchers: by name only" decision in SPEC.
+- Checks: tick, untick, name plus position, position change after a refresh, empty position, a 0.9.3 save keeps the ticks, members and Chain watchers cannot change them.
+
 ## Step 6: live war
 
 - [ ] Before the war: try chain mode on a normal faction chain (free practice of the queue and alerts).
-- [ ] Whole faction on v0.9.3 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
+- [ ] Whole faction on v0.9.4 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
 
 ## Ideas on hold
 

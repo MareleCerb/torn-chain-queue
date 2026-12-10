@@ -50,8 +50,8 @@ function makeHarness({ script, log }) {
     };
   `;
   
-  async function newPage(browser, { catKey, pda, html, hash, audio } = {}) {
-    const ctx = await browser.newContext();
+  async function newPage(browser, { catKey, pda, html, hash, audio, context } = {}) {
+    const ctx = await browser.newContext(context || {});
     const page = await ctx.newPage();
     const aborts = {};
     // Every message the script sends to /send, for the reader checks.
