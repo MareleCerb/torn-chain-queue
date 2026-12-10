@@ -127,7 +127,7 @@ function makeHarness({ script, log }) {
     return await text(page).catch(() => "");
   }
   async function api(path, token, body) {
-    const r = await fetch(LOCAL + path, { method: body ? "POST" : "GET", headers: token ? { Authorization: "Bearer " + token } : {}, body: body && JSON.stringify(body) });
+    const r = await fetch(LOCAL + path, { method: body ? "POST" : "GET", headers: { "X-CQ-Version": "99.0.0", ...(token ? { Authorization: "Bearer " + token } : {}) }, body: body && JSON.stringify(body) });
     return r.json();
   }
 

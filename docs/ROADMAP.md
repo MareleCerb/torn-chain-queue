@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-10 (v0.9.1)
+Last update: 2026-12-10 (v0.9.2)
 
 ## Step 0: connection test (DONE)
 
@@ -140,10 +140,20 @@ Conclusions:
 - [x] Config `2026-12-10.1`: `panelAnchorFaction`, `latestScript` 0.9.1. Browser test section 17.
 - [ ] In game: check the spot on the faction page with no war, on desktop and Torn PDA.
 
+## v0.9.2: Torn rules, only while the page is in view (2026-12-10)
+
+- [x] Tab hidden or window not focused: no reading, no sending, no link, no sound, no timer. Panel says "Paused: keep this page in view".
+- [x] New consent text (keep in view, own risk, not approved by Torn, full storage and sharing table). Everyone accepts again.
+- [x] Worker refuses scripts before 0.9.2 (`minScript`), with a message to update.
+- [x] Fixed: stopping and starting the link fast could open two connections, or drop to long-poll for good.
+- [x] Config `2026-12-10.2`. Browser test section 18.
+- [ ] In game: check the pause on Torn PDA (other app, other Torn PDA tab).
+- [ ] Ask Torn staff to confirm the script is fine.
+
 ## Step 6: live war
 
 - [ ] Before the war: try chain mode on a normal faction chain (free practice of the queue and alerts).
-- [ ] Whole faction on v0.9.1 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
+- [ ] Whole faction on v0.9.2 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
 
 ## Ideas on hold
 

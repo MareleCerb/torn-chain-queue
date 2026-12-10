@@ -11,12 +11,13 @@
 // Rules: the API key is used once and dropped. Never stored, never logged.
 
 import { CONFIG } from "./config.js";
+import { tooOld } from "./version.js";
 export { WarRoom } from "./room.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "https://www.torn.com",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-CQ-Version",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -36,6 +37,8 @@ export default {
       if (url.pathname === "/config" && request.method === "GET") {
         return json({ type: "config", config: CONFIG });
       }
+      const old = refuseOldScript(request, url.pathname);
+      if (old) return old;
       if (url.pathname === "/login" && request.method === "POST") return login(request, env);
       if (url.pathname === "/stream" && request.method === "GET") return stream(request, env);
       if (url.pathname === "/poll" && request.method === "GET") return poll(request, env, url);
@@ -48,6 +51,19 @@ export default {
     }
   },
 };
+
+// Scripts before minScript are not let in (they kept working in a background tab, against Torn's rules).
+// A script from 0.9.2 on says its version and understands "old_script".
+// An older one does not: it gets "unauthorized", goes to the login, and shows the login error as it is.
+// That path waits longer and longer between tries, so old scripts do not eat the free plan.
+function refuseOldScript(request, path) {
+  if (!["/login", "/stream", "/poll", "/send"].includes(path)) return null;
+  const version = request.headers.get("X-CQ-Version");
+  if (!tooOld(version, CONFIG.minScript)) return null;
+  if (version) return json({ ok: false, error: "old_script" }, 403);
+  if (path === "/login") return json({ ok: false, error: "this version is too old: update the Chain Queue script" }, 403);
+  return json({ ok: false, error: "unauthorized" }, 401);
+}
 
 // ---------- login ----------
 

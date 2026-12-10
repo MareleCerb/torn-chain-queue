@@ -53,7 +53,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.1\s*\[Check for updates\]\s*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
+  check(/Chain Queue Script v0\.9\.2\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
   check(await p.evaluate(() => {
     const box = document.querySelector("#chain-queue .cq-settings");
     return box.lastElementChild.classList.contains("cq-foot");
@@ -113,7 +113,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.1/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v0\.9\.2/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -688,6 +688,126 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   await fp.waitForTimeout(600);
   check((await place()) === "0 panels", "another faction's page: no panel");
   await fp.close();
+
+  out("--- 18. v0.9.2: only while the member is looking at the page");
+  // look(page, "hidden" | "blur" | "on"): the tab is hidden, or the window loses focus, or the member is back.
+  const look = (pg, how, events = true) => pg.evaluate(([how, events]) => {
+    Object.defineProperty(document, "visibilityState", { value: how === "hidden" ? "hidden" : "visible", configurable: true });
+    document.hasFocus = () => how === "on";
+    if (!events) return;
+    if (how !== "blur") document.dispatchEvent(new Event("visibilitychange"));
+    if (how !== "hidden") window.dispatchEvent(new Event(how === "on" ? "focus" : "blur"));
+  }, [how, events]);
+  const total = (pg) => Object.values(pg.reqs).reduce((a, b) => a + b, 0);
+  const tones = (pg) => pg.evaluate(() => window.__tones.length);
+  let clockN = 400;
+  // The Torn page keeps moving in the background: chain, timer (in the danger zone), calls, enemies.
+  const churn = (pg) => pg.evaluate((n) => {
+    document.querySelector(".chain-box-center-stat").textContent = String(n);
+    document.querySelector(".chain-box-timeleft").textContent = "00:" + (20 + (n % 9));
+    const row = document.querySelector("li.enemy .status");
+    if (row) row.className = n % 2 ? "status hospital" : "status okay";
+    const b = document.querySelector(".call-button[data-call-state]");
+    if (b) b.remove();
+  }, clockN++);
+  const dead = async (pg, label, secs = 8) => {
+    const r0 = total(pg), t0 = await tones(pg), s0 = pg.sent.length;
+    for (let i = 0; i < secs * 2; i++) { await churn(pg); await pg.waitForTimeout(500); }
+    const r = total(pg) - r0, n = (await tones(pg)) - t0, m = pg.sent.length - s0;
+    check(r === 0 && m === 0 && n === 0, label + ": " + r + " requests, " + m + " messages, " + n + " sounds in " + secs + " s");
+    const vis = await seen(pg);
+    check(/Paused: keep this page in view/.test(vis) && !/Chain \d|left|queued|Take a spot/.test(vis), label + ": the panel says Paused and shows no chain data");
+    check((await pg.locator("#chain-queue.cq-risk, #chain-queue .cq-turn").count()) === 0, label + ": no red flash, no flicker");
+  };
+  const vw = await newPage(browser, { catKey: "KKKKKKKKKKKKKKKK", html: FIX("war-rank.html"), audio: true });
+  t = await waitText(vw, /Accept/);
+  check(/Keep this page in view/.test(t) && /background tab will NOT warn you/.test(t) && /at your own risk/.test(t) && /Torn staff has not checked or approved it/.test(t), "consent: keep in view, own risk, not approved by Torn");
+  check(/who has the panel open right now/.test(t) && /24 h after each login/.test(t) && /until a leader removes them/.test(t), "consent table: Who's on, 24 h list and saved roles are written");
+  await vw.locator("#chain-queue").screenshot({ path: "/tmp/cq-14-consent.png" });
+  await vw.click("text=Accept");
+  t = await waitText(vw, /live stream/);
+  check(/Keep this page in view\. Tab away and Chain Queue stops: no alerts\./.test(t), "live panel: the reminder shows");
+  await vw.waitForTimeout(3500);
+  // Control: while looking, the same page changes do send and do sound.
+  const c0 = vw.sent.length, ct0 = await tones(vw);
+  for (let i = 0; i < 8; i++) { await churn(vw); await vw.waitForTimeout(500); }
+  check(vw.sent.length > c0 && (await tones(vw)) > ct0, "control: while looking, the same changes are sent and the alarm sounds");
+  // Hide right after a change: what was read but not sent yet is thrown away.
+  await churn(vw);
+  await vw.waitForTimeout(300);
+  await look(vw, "hidden");
+  await dead(vw, "tab hidden");
+  await vw.locator("#chain-queue").screenshot({ path: "/tmp/cq-15-paused.png" });
+  await look(vw, "on");
+  t = await waitText(vw, /live stream/);
+  check(/Link: live stream/.test(t) && !/Paused/.test(t), "back on the tab: it wakes up by itself");
+  await vw.waitForTimeout(1000);
+  await look(vw, "blur");
+  await dead(vw, "window not focused");
+  await look(vw, "on");
+  await waitText(vw, /live stream/);
+  await vw.waitForTimeout(1000);
+  // The browser gives no event at all: the script's own checks must catch it.
+  await look(vw, "blur", false);
+  await vw.waitForTimeout(1300);
+  await dead(vw, "focus lost with no browser event");
+  // Fast switching: one connection at the end, still the live stream.
+  const str0 = vw.reqs["/stream"];
+  for (let i = 0; i < 10; i++) { await look(vw, "on"); await vw.waitForTimeout(60); await look(vw, "hidden"); await vw.waitForTimeout(60); }
+  await dead(vw, "after 10 fast switches", 15);
+  const str1 = vw.reqs["/stream"];
+  await look(vw, "on");
+  await waitText(vw, /live stream/);
+  await vw.waitForTimeout(14000);
+  t = await text(vw);
+  check(/Link: live stream/.test(t) && vw.reqs["/stream"] - str1 === 1, "then back: one connection, still live (" + (vw.reqs["/stream"] - str1) + ", " + (str1 - str0) + " during the switching)");
+  await vw.close();
+  // Torn PDA (long-poll): the waiting request's answer is thrown away.
+  const vp = await newPage(browser, { catKey: "KKKKKKKKKKKKKKKK", pda: true, html: FIX("war-rank.html"), audio: true });
+  await vp.click("text=Accept");
+  await waitText(vp, /long-poll/);
+  await vp.waitForTimeout(3500);
+  await look(vp, "hidden");
+  await dead(vp, "Torn PDA, app in the background");
+  const wat = await api("/login", null, { key: "JJJJJJJJJJJJJJJJ" });
+  await api("/send", wat.token, { type: "join" });
+  await dead(vp, "Torn PDA, the queue changes while away");
+  await look(vp, "on");
+  t = await waitText(vp, /Watchy/);
+  check(/Watchy/.test(t), "Torn PDA: back in view, the queue is up to date");
+  await vp.close();
+  // Opened in a background tab: nothing starts. Old consent: asked again.
+  const bg = await newPage(browser, { catKey: "KKKKKKKKKKKKKKKK", html: "<html><body></body></html>" });
+  await bg.setContent(FIX("war-rank.html"));
+  await bg.evaluate(() => { document.hasFocus = () => false; window.GM_setValue("cq_consent", "accepted"); window.GM_setValue("cq_consentVersion", 2); });
+  await bg.addScriptTag({ content: SCRIPT });
+  await bg.waitForTimeout(3000);
+  check(total(bg) === 0 && (await bg.locator("#chain-queue").count()) === 0, "opened in a background tab: nothing starts");
+  await bg.close();
+  const oc = await newPage(browser, { catKey: "KKKKKKKKKKKKKKKK", html: "<html><body></body></html>" });
+  await oc.setContent(FIX("war-rank.html"));
+  await oc.evaluate(() => window.GM_setValue("cq_consent", "accepted"));
+  await oc.addScriptTag({ content: SCRIPT });
+  t = await waitText(oc, /The terms changed/);
+  check(/The terms changed\. Please read them again/.test(t) && total(oc) === 0, "a member who said yes to the old text is asked again, nothing is sent before");
+  await oc.close();
+  // Scripts before 0.9.2 are not let in.
+  const oldReq = async (path, headers, body) => {
+    const r = await fetch(LOCAL + path, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body) });
+    return { status: r.status, ...(await r.json()) };
+  };
+  const auth = { Authorization: "Bearer " + wat.token };
+  const o1 = await oldReq("/poll", auth), o2 = await oldReq("/send", auth, { type: "join" }), o3 = await oldReq("/login", {}, { key: "KKKKKKKKKKKKKKKK" });
+  check(o1.status === 401 && o2.status === 401 && !o3.ok && /too old: update/.test(o3.error), "v0.9.1 and older: refused, with a message to update");
+  check((await oldReq("/poll", { ...auth, "X-CQ-Version": "0.9.1" })).error === "old_script", "a script that says an old version: old_script");
+  if (process.env.OLD_SCRIPT) {
+    const ov = await makeHarness({ script: fs.readFileSync(process.env.OLD_SCRIPT, "utf8"), log: out }).newPage(browser, { catKey: "KKKKKKKKKKKKKKKK", pda: true, html: FIX("war-rank.html") });
+    await ov.click("text=Accept");
+    t = await waitText(ov, /too old/);
+    await ov.waitForTimeout(15000);
+    check(/too old: update the Chain Queue script/.test(t) && total(ov) < 12, "the real old script shows the update message and does not flood the server (" + total(ov) + " requests in 15 s)");
+    await ov.close();
+  }
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");

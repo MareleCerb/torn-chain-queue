@@ -31,4 +31,6 @@ Cloudflare Workers Builds deploys on every push to `main`, using `wrangler.toml`
 
 ## Torn rules
 
+Works only while the Chain Queue page is in view: tab away and it stops completely (no reading, no sending, no alerts). Not checked or approved by Torn staff, use at your own risk.
+
 Reads only the page being viewed, never clicks, never sends requests to torn.com. Every hit is a human click.

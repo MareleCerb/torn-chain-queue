@@ -17,6 +17,7 @@ Companion userscript to CAT Script v3 for Torn faction wars and normal chains (w
 ## Non-negotiable rules
 
 1. Torn scripting rules: read only the page being viewed, zero requests to torn.com, never click or automate game actions, never refresh pages.
+   Torn's rule is "a page you have loaded manually and are currently viewing". So the script is dead when the tab is hidden or the window is not focused: no reading, no sending, no link, no sound, no timer (`VIEWING` in the userscript). Any new read, request, timer or sound must go through `alive()`. Never weaken this.
 2. No remote code: the worker sends data and config, never JavaScript.
 3. Worker URL is hardcoded and validated in the script (`https://*.workers.dev` only).
 4. API keys: only with explicit consent, Public level, never stored or logged.

@@ -3,10 +3,13 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-10.1",
+  version: "2026-12-10.2",
 
   // Newest member script. "Check for updates" in Settings compares with this. Bump it with every script release.
-  latestScript: "0.9.1",
+  latestScript: "0.9.2",
+
+  // Oldest member script allowed. Scripts before 0.9.2 kept working in a background tab, which Torn does not allow.
+  minScript: "0.9.2",
 
   // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
   // Read once a day, only after the member clicked Accept. First match wins.

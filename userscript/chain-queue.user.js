@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.1
+// @version      0.9.2
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -21,11 +21,12 @@
 // This script: asks for consent, logs in with CAT's key once a day, keeps a live link
 // to the worker, and draws what the worker sends. It never clicks, never refreshes,
 // never loads other pages and never sends a request to torn.com.
+// It works only while the member is looking at the page (see VIEWING): tab hidden or not focused, it is off.
 
 (function () {
   "use strict";
 
-  const VERSION = "0.9.1";
+  const VERSION = "0.9.2";
   const TAG = "[ChainQueue]";
 
   // ---------- worker address (hardcoded and validated) ----------
@@ -74,19 +75,91 @@
     },
   };
 
+  // Consent. The number goes up when the consent text changes: everyone is asked again.
+  const CONSENT_VERSION = 2;
+  function consentNow() {
+    const c = store.get("consent", null);
+    return c === "accepted" && store.get("consentVersion", 1) !== CONSENT_VERSION ? null : c;
+  }
+
+  // ---------- VIEWING: Torn's rule, only use a page the member is currently viewing ----------
+  // Tab hidden, or window not focused: everything stops. No reading, no sending, no link, no sound, no timer.
+  // What was read before and not sent yet is thrown away. It all starts again when the member comes back.
+  // Every read, request and sound also checks alive() itself, in case a browser event is late or missing.
+  let awake = false;
+  const openRequests = new Set(); // requests in progress, all cancelled when the member leaves
+
+  function viewing() {
+    return document.visibilityState === "visible" && document.hasFocus();
+  }
+  function alive() {
+    const v = viewing();
+    if (!v && awake) goToSleep();
+    return v && awake;
+  }
+  function syncViewing() {
+    const v = viewing();
+    if (v && !awake) wakeUp();
+    else if (!v && awake) goToSleep();
+  }
+  function goToSleep() {
+    awake = false;
+    pageWatcher.disconnect();
+    clearInterval(ticker);
+    ticker = null;
+    link.stop();
+    link.version = null;
+    link.fresh = true;
+    for (const req of [...openRequests]) {
+      try {
+        req.abort();
+      } catch {
+        // Already over.
+      }
+    }
+    openRequests.clear();
+    audio.kill();
+    lastState = null;
+    ui.dragging = false;
+    ui.phase = "paused";
+    ui.info = null;
+    ui.render(true);
+  }
+  function wakeUp() {
+    awake = true;
+    ui.phase = "idle";
+    pageWatcher.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["data-call-state", "class", "data-cat-status"],
+    });
+    ticker = setInterval(everySecond, 1000);
+    if (audio.wasOn) audio.unlock();
+    ui.render();
+    tick();
+  }
+
   // ---------- HTTP to the worker only ----------
   function request(method, path, body, timeoutMs) {
     return new Promise((resolve, reject) => {
-      const headers = { "Content-Type": "application/json" };
+      if (!alive()) return reject(new Error("paused"));
+      const headers = { "Content-Type": "application/json", "X-CQ-Version": VERSION };
       const tok = store.get("session", null);
       if (tok && tok.token) headers.Authorization = "Bearer " + tok.token;
-      GM_xmlhttpRequest({
+      let req = null;
+      const over = () => req && openRequests.delete(req);
+      req = GM_xmlhttpRequest({
         method,
         url: WORKER + path,
         headers,
         data: body == null ? undefined : JSON.stringify(body),
         timeout: timeoutMs || 15000,
         onload: (r) => {
+          over();
+          // The answer came after the member left the page: not used.
+          if (!alive()) return reject(new Error("paused"));
           let data = null;
           try {
             data = JSON.parse(r.responseText);
@@ -97,9 +170,11 @@
           if (r.status === 429 || (!data && /\b1027\b/.test(String(r.responseText || "")))) data = { ok: false, error: "daily_limit" };
           resolve({ status: r.status, data });
         },
-        onerror: () => reject(new Error("network")),
-        ontimeout: () => reject(new Error("timeout")),
+        onerror: () => (over(), reject(new Error("network"))),
+        ontimeout: () => (over(), reject(new Error("timeout"))),
+        onabort: () => (over(), reject(new Error("paused"))),
       });
+      if (req && req.abort) openRequests.add(req);
     });
   }
 
@@ -345,7 +420,7 @@
     warOff: { since: 0, sentAt: 0 }, // page shows no war: since when, and when we last said so
 
     start() {
-      if (this.running) return;
+      if (this.running || !alive()) return;
       this.running = true;
       this.resync();
       this.schedule();
@@ -398,7 +473,7 @@
 
     read() {
       const sel = config.selectors || {};
-      if (!sel.chainCount || !this.running) return;
+      if (!sel.chainCount || !this.running || !alive()) return;
       const t = config.timings || {};
       const doc = document;
       const now = Date.now();
@@ -529,7 +604,7 @@
       const entry = { msg, timer: null };
       entry.timer = setTimeout(() => {
         this.delayed.delete(slot);
-        if (!this.running) return;
+        if (!this.running || !alive()) return;
         const left = unknownToWorker(kind, withTimerNow(entry.msg));
         if (left) this.post(kind, left);
       }, Math.random() * jitter);
@@ -740,10 +815,11 @@
     fresh: true, // true until the first answer on a new connection: then the full page picture is sent once
 
     start() {
-      if (this.active) return;
+      if (this.active || !alive()) return;
       this.active = true;
-      this.gen += 1;
-      loadConfig().then(() => this.loop(this.gen));
+      const gen = ++this.gen;
+      // The config is asked for once. After that, the worker says when there is a new one.
+      (config.version ? Promise.resolve() : loadConfig()).then(() => this.loop(gen));
     },
 
     stop() {
@@ -758,12 +834,14 @@
       while (this.active && gen === this.gen) {
         try {
           await ensureSession();
+          if (gen !== this.gen) return;
           if (ui.phase !== "live") ui.set("connecting");
           // A new connection: send the full page picture again (the worker may have restarted).
           // Long-poll asks again after every answer: that is the same connection, no resend.
           if (this.mode === "stream" || this.fresh) reporter.resync();
           if (this.mode === "stream") await this.stream(gen);
           else await this.poll(gen);
+          if (gen !== this.gen) return;
           this.fresh = false;
           this.backoff = 0;
         } catch (e) {
@@ -771,6 +849,12 @@
           this.fresh = true;
           if (e && e.code === "daily_limit") {
             // Free plan used up: nothing works until 00:00 UTC. Ask again every 5 minutes.
+            ui.set("error", e);
+            await sleep(5 * 60 * 1000);
+            continue;
+          }
+          if (e && e.code === "old_script") {
+            // This version is not allowed any more (see minScript in the worker config).
             ui.set("error", e);
             await sleep(5 * 60 * 1000);
             continue;
@@ -805,6 +889,7 @@
           else resolve();
         };
         const probe = setTimeout(() => {
+          if (gen !== this.gen) return done(); // an older connection, closed when the member left
           if (!gotEvent) {
             console.warn(TAG, "stream gave no event, switching to long-poll");
             this.mode = "poll";
@@ -817,7 +902,7 @@
         this.req = GM_xmlhttpRequest({
           method: "GET",
           url: WORKER + "/stream",
-          headers: { Authorization: "Bearer " + tok.token },
+          headers: { Authorization: "Bearer " + tok.token, "X-CQ-Version": VERSION },
           responseType: "stream",
           onloadstart: async (r) => {
             try {
@@ -826,7 +911,7 @@
               let buf = "";
               for (;;) {
                 const { done: end, value } = await reader.read();
-                if (end || gen !== this.gen) break;
+                if (end || gen !== this.gen || !alive()) break;
                 buf += dec.decode(value, { stream: true });
                 // A JSON body instead of events means the worker refused the request.
                 if (!gotEvent && /\b1027\b/.test(buf)) return done({ code: "daily_limit" });
@@ -855,6 +940,7 @@
             }
           },
           onerror: () => done(new Error("network")),
+          onabort: () => done(),
         });
       });
     },
@@ -872,6 +958,7 @@
       const q = this.version == null ? "" : "?since=" + this.version;
       const r = await request("GET", "/poll" + q, null, (wait + 20) * 1000);
       if (gen !== this.gen) return;
+      if (r.data && r.data.error === "old_script") throw { code: "old_script" };
       if (r.status === 401) throw { code: "unauthorized" };
       if (r.data && r.data.error === "daily_limit") throw { code: "daily_limit" };
       if (!r.data) throw new Error("bad_poll");
@@ -912,6 +999,7 @@
     return /\/war\/chain/.test(location.hash) ? "chain" : /\/war\/rank/.test(location.hash) ? "rank" : null;
   }
   function onState(st) {
+    if (!alive()) return;
     lastState = st;
     stateAt = Date.now();
     link.version = st.version;
@@ -1052,6 +1140,9 @@
 #chain-queue button.cq-link{background:none;border:none;padding:0;margin:0 0 0 6px;color:var(--cq-gold-text);cursor:pointer;font:inherit}
 #chain-queue button.cq-link:hover{background:none;text-decoration:underline}
 #chain-queue .cq-upd{color:var(--cq-text)}
+#chain-queue .cq-notice{background:var(--cq-warn-bg);border:1px solid var(--cq-warn-line);color:var(--cq-strong);padding:8px 10px;margin:0 0 8px;border-radius:4px;line-height:1.5}
+#chain-queue .cq-keep{color:var(--cq-gold-text);font-size:11px;margin:0 0 6px}
+#chain-queue .cq-pausedtag{color:var(--cq-gold-text);font-size:11px;font-weight:700}
 #chain-queue.cq-risk{animation:cq-risk .9s ease-in-out infinite}
 @keyframes cq-risk{0%,100%{border-color:var(--cq-risk,#e03131);box-shadow:0 0 0 2px var(--cq-risk,#e03131);background:color-mix(in srgb,var(--cq-risk,#e03131) 28%,var(--cq-base))}50%{border-color:var(--cq-line);box-shadow:none;background:var(--cq-base)}}
 `;
@@ -1062,6 +1153,7 @@
     torn_api: "Torn refused the key saved in CAT. Check it in CAT, then reload.",
     torn_api_down: "Torn's API did not answer. Retrying...",
     no_faction: "You are not in a faction, so there is no queue to join.",
+    old_script: "This version of Chain Queue is too old and no longer works. Update the script, then reload this page.",
     daily_limit: () =>
       "Chain Queue's free server is used up for today. It comes back at " +
       clock(nextUtcMidnight()) +
@@ -1213,6 +1305,7 @@
     },
 
     set(phase, info) {
+      if (!awake) return; // paused: only wakeUp changes that
       this.phase = phase;
       this.info = info || null;
       this.render();
@@ -1228,7 +1321,7 @@
 
     // Chain under 10 (or no chain): closed unless the member opened it. From 10: as the member left it.
     small() {
-      if (this.phase !== "live" || store.get("consent", null) !== "accepted" || !lastState) return false;
+      if (this.phase !== "live" || consentNow() !== "accepted" || !lastState) return false;
       const c = liveChain(lastState);
       return c.count != null && c.count < 10;
     },
@@ -1241,9 +1334,9 @@
       this.render();
     },
 
-    render() {
+    render(force) {
       if (!this.root) return;
-      if (this.busy()) {
+      if (!force && this.busy()) {
         this.pendingRender = true;
         return;
       }
@@ -1255,7 +1348,9 @@
       const st = this.phase === "live" ? lastState : null;
       this.drawnStandby = st ? liveChain(st).standby : null;
       const right = h("span", { class: "cq-headr" });
-      if (store.get("consent", null) === "accepted") right.append(...this.soundControls());
+      const paused = this.phase === "paused" && consentNow() === "accepted";
+      if (paused) right.append(h("span", { class: "cq-pausedtag" }, "Paused: keep this page in view"));
+      else if (consentNow() === "accepted") right.append(...this.soundControls());
       const head = h(
         "div",
         { class: "cq-head", onclick: () => this.toggleCollapsed() },
@@ -1314,6 +1409,7 @@
               u.link ? h("a", { href: INSTALL_URL, target: "_blank", rel: "noopener" }, "Install the update") : null
             )
           : null,
+        h("div", { class: "cq-terms" }, "Works only while this page is in view. Not checked or approved by Torn staff. Use it at your own risk."),
         h(
           "div",
           {},
@@ -1326,7 +1422,7 @@
     },
 
     body() {
-      const consent = store.get("consent", null);
+      const consent = consentNow();
       if (consent !== "accepted") return consent === "declined" ? this.off() : this.consent();
       switch (this.phase) {
         case "error": {
@@ -1335,6 +1431,15 @@
           const msg = (typeof known === "function" ? known() : known) || "Something went wrong (" + (code || "unknown") + "). Retrying...";
           return [h("div", { class: "cq-err" }, msg)];
         }
+        case "paused":
+          return [
+            h(
+              "div",
+              { class: "cq-notice" },
+              h("b", {}, "Paused: keep this page in view."),
+              " Chain Queue is off while you look at something else. It reads nothing, sends nothing and plays no sound. Click this page to start it again."
+            ),
+          ];
         case "live":
           return this.live();
         default:
@@ -1344,15 +1449,46 @@
 
     consent() {
       const rows = [
-        ["Data storage", "Temporary: queue and hit history deleted after 12 h with no chain activity"],
-        ["Data sharing", "Faction: visible to faction members using Chain Queue"],
+        [
+          "Data storage",
+          [
+            "Temporary. Queue, hits, CAT calls and enemy statuses: deleted after 12 h with no chain activity.",
+            "Your name, player ID and position: kept 24 h after each login, then deleted the next time your faction uses Chain Queue.",
+            "Names a leader gives Full control or Chain watcher: kept until a leader removes them.",
+            "On your own device: your settings, your 24 h login and the names of your faction members.",
+          ],
+        ],
+        [
+          "Data sharing",
+          [
+            "Faction: what your page shows about the chain and the war goes to the faction members who use Chain Queue.",
+            "Full control and Chain watchers see who has the panel open right now. Full control also sees who used it in the last 24 h.",
+            "The server is run by Hashul [4514625], on Cloudflare.",
+          ],
+        ],
         ["Purpose of use", "Competitive advantage: chain coordination for faction chains and wars"],
-        ["Key storage and sharing", "Not stored, not shared. Used once a day to verify faction and position"],
+        ["Key storage and sharing", "Not stored, not shared. Sent to the Chain Queue server once a day, for one Torn API call (name, faction, position), then dropped"],
         ["Key access level", "Public"],
       ];
+      const again = store.get("consent", null) === "accepted";
       return [
+        again ? h("div", { class: "cq-notice" }, h("b", {}, "The terms changed."), " Please read them again. Chain Queue is off until you do.") : null,
+        h(
+          "div",
+          { class: "cq-notice" },
+          h("b", {}, "Keep this page in view."),
+          " Torn only allows scripts on a page you are looking at. Switch to another tab, window or app and Chain Queue turns off: it reads nothing, sends nothing and plays no sound.",
+          h("br", {}),
+          h("b", {}, "A background tab will NOT warn you about the chain.")
+        ),
+        h(
+          "div",
+          { class: "cq-notice" },
+          h("b", {}, "Use it at your own risk."),
+          " Chain Queue is made by a player. Torn staff has not checked or approved it. Torn can ban players for breaking its script rules."
+        ),
         h("div", {}, "Chain Queue will reuse your CAT API key to check your faction and position. Never stored."),
-        h("table", {}, rows.map(([a, b]) => h("tr", {}, h("td", {}, a), h("td", {}, b)))),
+        h("table", {}, rows.map(([a, b]) => h("tr", {}, h("td", {}, a), h("td", {}, [].concat(b).map((x) => h("div", {}, x)))))),
         h("button", { class: "cq-main", onclick: () => accept() }, "Accept"),
         h("button", { onclick: () => decline() }, "Not now"),
       ];
@@ -1376,6 +1512,7 @@
         // Who's on and Settings: one toggle row, each part on or off. Who's on comes first.
         const online = Array.isArray(st.online);
         out.push(this.toggles(st, online));
+        out.push(h("div", { class: "cq-keep" }, "Keep this page in view. Tab away and Chain Queue stops: no alerts."));
         if (online && store.get("showOnline", true)) out.push(this.whosOn(st.online, st.users));
         if (this.showSettings) out.push(this.settingsPanel(st));
         else {
@@ -2022,7 +2159,9 @@
 
   // Every second: the timer copies Torn's chain box, time estimates follow it,
   // hospital countdowns count down locally (no extra requests).
-  setInterval(() => {
+  let ticker = null; // runs only while the member is looking at the page
+  function everySecond() {
+    if (!alive()) return;
     if (!ui.root || !stateAt) return;
     const st = ui.phase === "live" ? lastState : null;
     if (st) {
@@ -2039,7 +2178,7 @@
       el.textContent = (el.getAttribute("data-prefix") || "") + fmt(Number(el.getAttribute("data-base")) - gone);
     }
     checkAlerts();
-  }, 1000);
+  }
 
   // ---------- Step 5: alerts ----------
   // Beep time (1:10 unless the member changed it): the next card flickers. Its owner hears a beep
@@ -2057,7 +2196,20 @@
   // Sounds are made here with the Web Audio API: no sound file, no request.
   const audio = {
     ctx: null,
+    wasOn: false, // sound was unlocked before the member left the page
+    // The member left the page: cut the sound right away, even in the middle of an alarm.
+    kill() {
+      if (!this.ctx) return;
+      this.wasOn = this.ready();
+      try {
+        this.ctx.close();
+      } catch {
+        // Already closed.
+      }
+      this.ctx = null;
+    },
     unlock() {
+      if (!alive()) return;
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
@@ -2075,7 +2227,7 @@
     },
     // notes: [frequency, start (s), length (s), wave, volume]
     play(notes) {
-      if (!this.ready()) return false;
+      if (!alive() || !this.ready()) return false;
       try {
         const t0 = this.ctx.currentTime + 0.02;
         for (const [f, at, len, type, vol] of notes) {
@@ -2114,7 +2266,7 @@
     document.addEventListener(
       evName,
       () => {
-        if (store.get("consent", null) === "accepted" && !audio.ready()) audio.unlock();
+        if (consentNow() === "accepted" && !audio.ready()) audio.unlock();
       },
       { capture: true, passive: true }
     );
@@ -2182,6 +2334,7 @@
 
   function accept() {
     store.set("consent", "accepted");
+    store.set("consentVersion", CONSENT_VERSION);
     audio.unlock(); // the Accept click counts as the tap that unlocks sound
     ui.render();
     if (onWarPage()) link.start();
@@ -2210,10 +2363,11 @@
 
   // The link, the readers and the panel run on the faction page, the player list view and the chain view.
   function tick() {
+    if (!alive()) return;
     const war = onWarPage();
     if (war || ui.root) ui.mount(); // also takes the panel away when its place is gone
     ui.applyTheme();
-    const wanted = war && store.get("consent", null) === "accepted";
+    const wanted = war && consentNow() === "accepted";
     if (wanted && !link.active) link.start();
     if (!wanted && link.active) link.stop();
     if (wanted) reporter.schedule();
@@ -2246,17 +2400,17 @@
   // Watches added/removed nodes, text changes (timer, count) and the attributes CAT changes in place
   // (call state on the Call buttons, status classes on enemy rows).
   // Changes inside our own panel (countdown, redraws) are ignored.
-  new MutationObserver((muts) => {
+  // Only connected while the member is looking at the page (wakeUp, goToSleep).
+  const pageWatcher = new MutationObserver((muts) => {
     if (ui.root && muts.every((m) => ui.root.contains(m.target))) return;
     tick();
-  }).observe(document.body, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: ["data-call-state", "class", "data-cat-status"],
   });
   window.addEventListener("hashchange", tick);
-  tick();
+  // The old consent text was accepted: log in again only after the new one is.
+  if (store.get("consent", null) === "accepted" && consentNow() !== "accepted") store.del("session");
+  for (const ev of ["blur", "focus", "pagehide", "pageshow"]) window.addEventListener(ev, syncViewing);
+  for (const ev of ["visibilitychange", "freeze", "resume"]) document.addEventListener(ev, syncViewing);
+  for (const ev of ["pointerdown", "keydown", "touchstart"]) document.addEventListener(ev, syncViewing, { capture: true, passive: true });
+  syncViewing(); // opened in the background: nothing at all starts
   console.log(TAG, "v" + VERSION, "loaded,", isPDA ? "Torn PDA (long-poll)" : "desktop (stream)");
 })();

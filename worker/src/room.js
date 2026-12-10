@@ -125,6 +125,7 @@ export class WarRoom extends DurableObject {
     if (request.headers.get("Upgrade") !== "websocket") return json({ ok: false, error: "expected_websocket" }, 426);
     const me = this.player(request);
     if (!me) return json({ ok: false, error: "unauthorized" }, 401);
+    this.sql.exec("DELETE FROM sessions WHERE exp < ?", Date.now()); // logins over 24 h old
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     // Store who it is, not the role: the role is worked out again on every push,

@@ -179,6 +179,7 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Page warning wording (2026-12-09 evening) | No "watch the chain timer yourself". CAT's war status bar is no longer checked |
 | Shifts (2026-12-09) | Idea on hold: members sign up for time blocks. Not built |
 | Chain goal (2026-12-09) | Not wanted |
+| Tabbed away (2026-12-10) | The whole script is dead when the page is not in view. No beep in the background, on purpose (Torn rules) |
 | Where the panel shows (2026-12-10) | Faction page and chain view, at all times, war or not, whatever the mode |
 
 ## Card styles
@@ -198,21 +199,24 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 
 - First launch: consent screen with ToS table. "Chain Queue will reuse your CAT API key to check your faction and position. Never stored."
 - Script reads the key CAT saved in localStorage, sends it once to the worker. Worker calls the Torn API (Public level), gets faction + position, returns a 24 h session token, drops the key.
+- Consent text changed: raise `CONSENT_VERSION` in the userscript, everyone is asked again. The screen also says: keep the page in view, a background tab will not warn you, use at your own risk, not checked or approved by Torn staff.
 - Without consent, the script does nothing. A member only sees and edits their own faction's queue.
 
 ToS table:
 
 | Field | Value |
 | --- | --- |
-| Data storage | Temporary: queue and hit history deleted after 12 h with no chain activity |
-| Data sharing | Faction: visible to faction members using Chain Queue |
+| Data storage | Temporary. Queue, hits, CAT calls, enemy statuses: deleted after 12 h with no chain activity. Name, player ID, position: 24 h after each login, then deleted the next time the faction uses Chain Queue. Full control and Chain watcher names: until a leader removes them. On the device: settings, 24 h login, faction member names |
+| Data sharing | Faction: page facts go to faction members using Chain Queue. Full control and Chain watchers see who has the panel open; Full control also sees who used it in the last 24 h. Server run by Hashul, on Cloudflare |
 | Purpose of use | Competitive advantage: chain coordination for faction chains and wars |
-| Key storage and sharing | Not stored, not shared. Used once a day to verify faction and position |
+| Key storage and sharing | Not stored, not shared. Sent to the Chain Queue server once a day for one Torn API call (name, faction, position), then dropped |
 | Key access level | Public |
 
 ## Hard rules (Torn scripting rules + our own)
 
 1. Read only the page the member is viewing. Never load or scrape other pages.
+   Torn's rule: a script may only use the API or "a page you have loaded manually and are currently viewing" (penalty: game ban). Since v0.9.2, tab hidden or window not focused = everything is off: no reading, no sending, no link to the server, no sound, no timer. What was read and not sent yet is thrown away. The panel shows "Paused: keep this page in view" and no chain data. It starts again by itself when the member is back.
+   Scripts before 0.9.2 are refused by the worker (`minScript` in config), because they kept working in the background.
 2. Zero requests to torn.com. Only the worker calls the official API (one call per member per day).
 3. Never click, never open attacks, never refresh. Every hit is a human click.
 4. The worker sends data and config only, never code. No eval, no remote JS.
