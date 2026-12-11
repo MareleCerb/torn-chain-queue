@@ -54,7 +54,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.5\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
+  check(/Chain Queue Script v0\.9\.6\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
   check(await p.evaluate(() => {
     const box = document.querySelector("#chain-queue .cq-settings");
     return box.lastElementChild.classList.contains("cq-foot");
@@ -114,7 +114,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.5/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v0\.9\.6/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -783,7 +783,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   // Opened in a background tab: nothing starts. Old consent: asked again.
   const bg = await newPage(browser, { catKey: "KKKKKKKKKKKKKKKK", html: "<html><body></body></html>" });
   await bg.setContent(FIX("war-rank.html"));
-  await bg.evaluate(() => { document.hasFocus = () => false; window.GM_setValue("cq_consent", "accepted"); window.GM_setValue("cq_consentVersion", 2); });
+  await bg.evaluate(() => { document.hasFocus = () => false; window.GM_setValue("cq_consent", "accepted"); window.GM_setValue("cq_consentVersion", 3); });
   await bg.addScriptTag({ content: SCRIPT });
   await bg.waitForTimeout(3000);
   check(total(bg) === 0 && (await bg.locator("#chain-queue").count()) === 0, "opened in a background tab: nothing starts");

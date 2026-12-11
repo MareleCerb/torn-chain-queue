@@ -3,16 +3,16 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-11.1",
+  version: "2026-12-11.2",
 
   // Newest member script. "Check for updates" in Settings compares with this. Bump it with every script release.
-  latestScript: "0.9.5",
+  latestScript: "0.9.6",
 
   // Oldest member script allowed. Scripts before 0.9.2 kept working in a background tab, which Torn does not allow.
   minScript: "0.9.2",
 
-  // Where CAT Script v3 keeps the member's API key in the page's localStorage (plain text).
-  // Read once a day, only after the member clicked Accept. First match wins.
+  // Only for scripts before 0.9.6, so they keep logging in until they update. Remove once the whole faction is on 0.9.6.
+  // From 0.9.6 the script has these two names built in and ignores this line: the server can never change which key is read.
   catKeyStorage: ["cat_api_key_script", "cat_torn_api_key"],
 
   // CAT and Torn selectors, checked against the saved pages of 2026-12-05

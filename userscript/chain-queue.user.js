@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.5
+// @version      0.9.6
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -17,6 +17,15 @@
 // @downloadURL  https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/chain-queue.user.js
 // ==/UserScript==
 
+// ===== Torn API ToS =====
+// Data Storage: Persistent (Full control and Chain watcher names until a leader removes them; queue 12 h after the last chain activity; logins 24 h; settings on your device)
+// Data Sharing: Faction
+// Purpose of Use: Competitive advantage: chain coordination for faction chains and wars
+// Key Storage & Sharing: Not stored or shared (your CAT key is sent once a day for one Torn API call, then dropped)
+// Key Access Level: Public (user: profile)
+// Outside services: torn-chain-queue.marelecerb.workers.dev (Cloudflare): CAT key once a day, chain and war facts from your page, live link (stream on desktop, long-poll on Torn PDA)
+// ========================
+
 // Chain Queue is a thin client. All rules live in the worker.
 // This script: asks for consent, logs in with CAT's key once a day, keeps a live link
 // to the worker, and draws what the worker sends. It never clicks, never refreshes,
@@ -26,7 +35,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.9.5";
+  const VERSION = "0.9.6";
   const TAG = "[ChainQueue]";
 
   // One copy per page. Two copies would fight over the panel's spot forever and freeze the page.
@@ -48,7 +57,6 @@
 
   // Defaults until the worker config arrives.
   let config = {
-    catKeyStorage: ["cat_api_key_script", "cat_torn_api_key"],
     timings: { pollWaitSeconds: 50 },
     selectors: { panelAnchor: ".faction-war", panelAnchorChain: ".chain-attacks-title", panelAnchorFaction: "#faction_war_list_id, .f-war-list.war-new" },
   };
@@ -84,7 +92,7 @@
   };
 
   // Consent. The number goes up when the consent text changes: everyone is asked again.
-  const CONSENT_VERSION = 2;
+  const CONSENT_VERSION = 3;
   function consentNow() {
     const c = store.get("consent", null);
     return c === "accepted" && store.get("consentVersion", 1) !== CONSENT_VERSION ? null : c;
@@ -790,8 +798,10 @@
   }
 
   // ---------- CAT's key (read only after consent, never stored by Chain Queue) ----------
+  // The two places CAT Script v3 saves its key. Fixed here on purpose: the server can never change what is read.
+  const CAT_KEY_NAMES = ["cat_api_key_script", "cat_torn_api_key"];
   function readCatKey() {
-    for (const name of config.catKeyStorage || []) {
+    for (const name of CAT_KEY_NAMES) {
       try {
         const raw = localStorage.getItem(name);
         const key = String(raw || "").replace(/"/g, "").trim();
@@ -1638,9 +1648,9 @@
         [
           "Data storage",
           [
-            "Temporary. Queue, hits, CAT calls and enemy statuses: deleted after 12 h with no chain activity.",
+            "Persistent. Names a leader gives Full control or Chain watcher: kept until a leader removes them.",
+            "Queue, hits, CAT calls and enemy statuses: deleted after 12 h with no chain activity.",
             "Your name, player ID and position: kept 24 h after each login, then deleted the next time your faction uses Chain Queue.",
-            "Names a leader gives Full control or Chain watcher: kept until a leader removes them.",
             "On your own device: your settings, your 24 h login and the names of your faction members.",
           ],
         ],
@@ -1654,7 +1664,14 @@
         ],
         ["Purpose of use", "Competitive advantage: chain coordination for faction chains and wars"],
         ["Key storage and sharing", "Not stored, not shared. Sent to the Chain Queue server once a day, for one Torn API call (name, faction, position), then dropped"],
-        ["Key access level", "Public"],
+        ["Key access level", "Public (user: profile)"],
+        [
+          "Outside services",
+          [
+            "torn-chain-queue.marelecerb.workers.dev, on Cloudflare: the Chain Queue server.",
+            "Live link: a stream on PC, long-polling on Torn PDA. Only while this page is in view.",
+          ],
+        ],
       ];
       const again = store.get("consent", null) === "accepted";
       return [

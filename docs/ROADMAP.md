@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-11 (v0.9.5)
+Last update: 2026-12-11 (v0.9.6)
 
 ## Step 0: connection test (DONE)
 
@@ -182,6 +182,17 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [x] Config `2026-12-11.1`, `latestScript` 0.9.5. `minScript` stays 0.9.2. Terms unchanged.
 - [x] Tests: `worker/test/v095.test.js`, browser test section 20 (faction 96000).
 - [ ] In game: Full control picks War before the war starts, checks the cards, then picks Auto.
+
+## v0.9.6: Torn rules check (2026-12-11)
+
+- [x] /torncompliance audit: no ban-level problem found. Fixes for the staff review:
+- [x] Terms: Data storage is now "Persistent" (Full control and Chain watcher names stay until removed). New "Outside services" row. `CONSENT_VERSION` 3: everyone accepts again.
+- [x] CAT key places built into the script (`CAT_KEY_NAMES`). The server can no longer change which key is read. Config `catKeyStorage` kept only for scripts before 0.9.6.
+- [x] ToS table in README and in the script header.
+- [x] Old Step 0 test script removed.
+- [x] Config `2026-12-11.2`, `latestScript` 0.9.6. `minScript` stays 0.9.2.
+- [ ] Remove `catKeyStorage` from the config once the whole faction is on 0.9.6.
+- [ ] After the faction OKs it: git tag `v0.9.6`, then send the review mail to Velthir.
 
 ## Postponed from v0.9.4, for after the war (owner, 2026-12-10)
 

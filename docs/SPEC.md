@@ -230,11 +230,12 @@ ToS table:
 
 | Field | Value |
 | --- | --- |
-| Data storage | Temporary. Queue, hits, CAT calls, enemy statuses: deleted after 12 h with no chain activity. Name, player ID, position: 24 h after each login, then deleted the next time the faction uses Chain Queue. Full control and Chain watcher names: until a leader removes them. On the device: settings, 24 h login, faction member names |
-| Data sharing | Faction: page facts go to faction members using Chain Queue. Full control and Chain watchers see who has the panel open; Full control also sees who used it in the last 24 h. Server run by Hashul, on Cloudflare |
+| Data storage | Persistent. Full control and Chain watcher names: until a leader removes them. Queue, hits, CAT calls, enemy statuses: deleted after 12 h with no chain activity. Name, player ID, position: 24 h after each login, then deleted the next time the faction uses Chain Queue. On the device: settings, 24 h login, faction member names |
+| Data sharing | Faction: page facts go to faction members using Chain Queue. Full control and Chain watchers see who has the panel open; Full control also sees who used it in the last 24 h. Server run by Hashul [4514625], on Cloudflare |
 | Purpose of use | Competitive advantage: chain coordination for faction chains and wars |
-| Key storage and sharing | Not stored, not shared. Sent to the Chain Queue server once a day for one Torn API call (name, faction, position), then dropped |
-| Key access level | Public |
+| Key storage and sharing | Not stored, not shared. Reuses your CAT key: sent to the Chain Queue server once a day for one Torn API call (name, faction, position), then dropped |
+| Key access level | Public (user: profile) |
+| Outside services | torn-chain-queue.marelecerb.workers.dev (Cloudflare): CAT key once a day, chain and war facts from your page, live link (stream on PC, long-polling on Torn PDA), only while the page is in view |
 
 ## Hard rules (Torn scripting rules + our own)
 
@@ -364,7 +365,7 @@ Everyone receives `lastMove: { id, n }` (or null): the last card moved by hand. 
 Everyone receives `mode` (`"war"` or `"chain"`) and `forced` (`"war"`, `"chain"`, or null when detected automatically). In chain mode `chain.nextBonus` is the next number from `bonusHits` and `claimer` is null.
 Leaders and Chain watchers also receive `online: [names]` for "Who's on". Full control also receives `users: [{ name, ago }]` (logged in during the last 24 h). `chain.standby` is true when no chain is running. Enemies are not sent in chain mode.
 
-CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Listed in config as `catKeyStorage`.
+CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Built into the script as `CAT_KEY_NAMES` (from 0.9.6). The server cannot change it. Config `catKeyStorage` stays only for scripts before 0.9.6.
 Worker to script: `config` (selectors, timings, slot rules, colors, flags), `state` (full queue), `error`.
 Scripts never edit the queue directly; the worker decides and broadcasts one state. Duplicate reports are merged by callId and chain number.
 
