@@ -54,7 +54,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.4\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
+  check(/Chain Queue Script v0\.9\.5\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
   check(await p.evaluate(() => {
     const box = document.querySelector("#chain-queue .cq-settings");
     return box.lastElementChild.classList.contains("cq-foot");
@@ -114,7 +114,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.4/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v0\.9\.5/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -815,6 +815,48 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
 
   out("--- 19. v0.9.4: phones, drag handle, reorder animation, redraw");
   await require("./touch.cjs")({ browser, newPage, waitText, api, check, out, FIX });
+
+  out("--- 20. v0.9.5: Copy queue is the last button, Full control forces the mode");
+  // Faction 96000: Forcy (Leader), Folk (Member). The saved chain view with CAT's war parts taken out (no war).
+  {
+    const NOWAR2 = ["#cat-bonus-claim-row", "#cat-war-status-bar", ".call-button", "li.enemy", ".cat-kf-line", '[class*="rankBox___"]'];
+    const fp = await newPage(browser, { catKey: "SSSSSSSSSSSSSSSS", html: FIX("war-chain.html"), hash: "#/war/chain" });
+    await fp.evaluate((qs) => qs.forEach((q) => document.querySelectorAll(q).forEach((e) => e.remove())), NOWAR2);
+    await waitText(fp, /Accept/);
+    await fp.click("text=Accept");
+    t = await waitText(fp, /Mode: chain/);
+    const order = await fp.evaluate(() => {
+      const a = document.querySelector("#chain-queue .cq-admin"), c = document.querySelector("#chain-queue .cq-copy");
+      if (!a || !c) return "missing";
+      const after = !!(a.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING);
+      // Nothing seen after it but a flash message (the debug line is hidden).
+      let n = c.nextElementSibling;
+      while (n && (n.hidden || n.classList.contains("cq-flash"))) n = n.nextElementSibling;
+      return after && !n ? "last" : "not last (" + (n && n.className) + ")";
+    });
+    check(order === "last", "Full control: Copy queue comes after Add to queue / Clear queue, last of the section (" + order + ")");
+    const folk = await api("/login", null, { key: "TTTTTTTTTTTTTTTT" });
+    const fx = await api("/send", folk.token, { type: "mode", force: "war" });
+    check(!fx.ok && fx.error === "forbidden", "a member cannot force the mode (" + JSON.stringify(fx) + ")");
+    await fp.click("#chain-queue .cq-settings-btn");
+    t = await waitText(fp, /detected automatically/);
+    check((await fp.locator("#chain-queue .cq-mode-auto.cq-on").count()) === 1, "Settings: Auto is picked at first");
+    await fp.click("#chain-queue .cq-mode-war");
+    t = await waitText(fp, /forced by Full control/);
+    check(/War \(forced by Full control\)/.test(t) && /Mode: war/.test(t), "War picked: war mode right away, with no war on the page");
+    check((await fp.locator("#chain-queue .cq-mode-war.cq-on").count()) === 1, "Settings: War is lit");
+    const warBefore = count(fp, "war");
+    await fp.waitForTimeout(16000);
+    check(count(fp, "war") === warBefore && /Mode: war/.test(await text(fp)), "forced War: the page sends no war reports and stays in war (" + (count(fp, "war") - warBefore) + " sent)");
+    await fp.click("#chain-queue .cq-mode-chain");
+    t = await waitText(fp, /Normal chain, no war \(forced/);
+    check(/Mode: chain/.test(t), "Chain picked: back to chain mode, forced");
+    await fp.click("#chain-queue .cq-mode-auto");
+    t = await waitText(fp, /Normal chain, no war \(detected automatically\)/);
+    check((await fp.locator("#chain-queue .cq-mode-auto.cq-on").count()) === 1, "Auto picked: detection again");
+    await fp.locator("#chain-queue").screenshot({ path: "/tmp/cq-20-mode.png" });
+    await fp.close();
+  }
 
   await browser.close();
   out(failures ? `\n${failures} FAILED` : "\nALL PASSED");

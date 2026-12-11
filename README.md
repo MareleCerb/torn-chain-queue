@@ -15,15 +15,21 @@ https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/ch
 
 Needs CAT Script v3 with your API key set. Go to your faction page or chain view and click Accept.
 
-## Current stage: v0.9.0 done (war detection fix, Torn timer, Settings for everyone, light mode), Step 6 (live war) next
+## Current stage: v0.9.5 done, Step 6 (first live war) next
 
-- `userscript/chain-queue.user.js`: the member script (consent, login, live link, readers, queue panel, alerts, Settings, Copy queue, Who's on).
+- v0.9.5: Copy queue is the last button of the queue section. Full control can force War or Chain mode in Settings (Auto / War / Chain).
+- v0.9.4: phone layout, drag handle, reorder animation.
+- v0.9.2 and v0.9.3: the script stops when the page is not in view; the faction page never freezes.
 
+## Files
+
+- `userscript/chain-queue.user.js`: the member script (consent, login, live link, readers, queue panel, alerts, Settings, Copy queue, Who's on, phone layout).
 - `worker/src/index.js`: router (`/ping`, `/config`, `/login`, `/stream`, `/poll`, `/send`).
 - `worker/src/room.js`: war room, one SQLite Durable Object per faction.
 - `worker/src/rules.js`: every queue rule as pure functions. Tests in `worker/test/` (`npm test`).
 - `worker/src/config.js`: selectors, timings, colors, flags, sent to scripts as data.
 - `userscript/step0-test.user.js`: Step 0 transport test (kept for reference; its `/echo` and `/ws` routes are gone).
+- `test-e2e/`: browser tests of the userscript on saved Torn pages (see its README).
 
 ## Deploy
 

@@ -39,7 +39,8 @@ Hospital check (claims only): a member who calls a target in hospital joins at t
 - War starts while a chain queue exists: the queue stays as is. CAT calls add cards behind it.
 - War ends: cards keep the order players saw. Enemy targets become Outside. CAT bonus pins, calls, enemy statuses and page warnings are dropped.
 - New room or after the 12 h wipe: chain mode.
-- The mode is not shown to players (for them it is the same queue). Full control sees it in Settings: "Mode: War (detected automatically)" or "Normal chain, no war (detected automatically)". Show only, no manual switch.
+- The mode is not shown to players (for them it is the same queue). Full control sees it in Settings: "Mode: War (detected automatically)" or "Normal chain, no war (detected automatically)".
+- Force the mode (v0.9.5): Full control picks Auto, War or Chain in Settings (Leader, Co-leader and anyone with Full control by name). War or Chain switches right away for everyone and stays until someone picks Auto, through Clear queue and the 12 h wipe. While forced, pages cannot switch the mode and scripts send no war reports. Settings shows "(forced by Full control)". Forcing Chain during a war ends it the usual way (enemy targets become Outside). Back to Auto during a war: the usual 10 min rule decides if the war is still on.
 - Chain mode wording: hits are just hits. "+ Take a spot", "Hit needed: anyone can take it", no "on Outside" on cards.
 
 | | War mode | Chain mode |
@@ -54,7 +55,7 @@ Hospital check (claims only): a member who calls a target in hospital joins at t
 
 ## Copy queue (v0.8.0)
 
-- Button under the cards, for everyone.
+- Button under the cards, for everyone. Last button of the queue section, under "Add to queue" and "Clear queue" (v0.9.5).
 - Copies one line: every queued card in order, name and chain number: `Hashul (#413), Sk8trix (#414), KiwiGuy26 (#415)`.
 - The member pastes and sends it in faction chat by hand. Chain Queue never writes in the chat and never sends anything there.
 - If the device refuses to copy (some Torn PDA versions), the line shows selected in a box to copy by hand.
@@ -75,7 +76,7 @@ Hospital check (claims only): a member who calls a target in hospital joins at t
 - Chain watchers: same queue powers (reorder, add, remove, change any card's target via dropdown of enemy members + Outside), no admin Settings.
 - Settings (v0.9.0): everyone has the button. In order:
   1. Your settings (everyone, saved on that device): "Activate sound" checkbox (same as the speaker button), two sliders from 0:00 to 5:00: "Beep starts at" (default 1:10) and "Alarm at" (default 0:30). Then the Sound test: Test beep, Test alarm (no time labels), play even when muted.
-  2. Admin settings (Full control only): Full control and Chain watchers by player name (comma separated), Save. Mode (show only). Server usage today (see "Free plan budget").
+  2. Admin settings (Full control only): Full control and Chain watchers by player name (comma separated), Save. Mode: Auto / War / Chain switch (v0.9.5). Server usage today (see "Free plan budget").
   3. Footer, for everyone: "Chain Queue Script vX.X [Check for updates]" and under it "built by Hashul [4514625] @ The Great Stag". Check for updates asks the worker for `latestScript` (one request) and shows "You have the latest version." or "Version X is out. Install the update" (link to the raw GitHub script; on Torn PDA: update it in PDA's userscript settings).
 
 ## Timing per slot
@@ -177,14 +178,16 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Daily limit (2026-12-06) | If the free plan runs out, every panel says so and shows when it comes back (00:00 UTC, in the member's own time) |
 | Every war (2026-12-09) | The script is for every kind of war. Docs and code never single out one kind |
 | Chain mode (2026-12-09) | Outside a war the script runs on the chain view, Outside hits only. Hold mode: one hit each time the timer reaches 1:00 (no push mode: pushing needs no queue) |
-| Auto mode switch (2026-12-09) | The script detects a war by itself and switches. No setting |
+| Auto mode switch (2026-12-09, changed 2026-12-11) | The script detects a war by itself and switches. Full control can force War or Chain (see below) |
 | Bonus in chain mode (2026-12-09) | Whoever's card lands on a bonus number gets the bonus style. No claim |
 | Who's on (2026-12-09) | Own section, can be hidden. Full control and Chain watchers only |
 | Copy queue (2026-12-09) | One line, names and hit numbers only. Button for everyone. Copy only: no writing in the chat, no auto-send (Torn rules) |
 | Roles in chain mode (2026-12-09) | Same roles as in wars |
 | Mode switch details (2026-12-09) | War starts: queue stays. War ends: enemy targets become Outside, order kept |
 | War detection (2026-12-09 evening) | Torn's war box decides: "waiting" = no war yet. CAT's bonus row is not a war sign |
-| Mode display (2026-12-09 evening) | No label for players. Full control sees it in Settings, before Server usage. Show only, no manual switch |
+| Mode display (2026-12-09 evening) | No label for players. Full control sees it in Settings, before Server usage |
+| Force the mode (2026-12-11) | Auto / War / Chain switch in Settings, Full control only. Forced stays until someone picks Auto, even through the 12 h wipe |
+| Copy queue spot (2026-12-11) | Last button of the queue section |
 | Chain dies (2026-12-09 evening) | Timer 0 or count 0: standby, alarms stop, cards kept for the next chain |
 | Chain under 10 (2026-12-09 evening) | Panel closed by default |
 | Wording outside war (2026-12-09 evening) | "Hits", never "outside hits" |
@@ -336,7 +339,7 @@ Scripts send `chain` only when the count or bonus changes, or the timer drifts 3
 
 ## Messages
 
-Script to worker: `hello`, `war`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `leave`, `admin`, `settings`, `health`.
+Script to worker: `hello`, `war`, `calls`, `chain`, `targets`, `hit`, `join`, `setTarget`, `leave`, `admin`, `settings`, `health`, `mode`.
 
 | Type | Fields |
 | --- | --- |
@@ -350,14 +353,15 @@ Script to worker: `hello`, `war`, `calls`, `chain`, `targets`, `hit`, `join`, `s
 | `setTarget` | `slotId, target` (`"outside"` or `{ id, name }`) |
 | `leave` | `slotId` (own card, or any card for admins) |
 | `admin` | `action`: `reorder` (slotId, toIndex), `add` (owner, target), `remove` (slotId), `setTarget`, `clear` |
+| `mode` | `force`: `auto`, `war` or `chain` (v0.9.5). Full control only. War or Chain stays until Auto |
 | `settings` | `grants: { positions: [], names: [...], leaders: [...] }` (`names` = Chain watchers, `leaders` = Full control, both by name; `positions` ignored). Leader/Co-leader/Full control only. Kept between wars |
 
 Leaders also receive `settings: { grants, positions, names }` in every state (positions and names of members logged in to Chain Queue), for the Settings screen.
 Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (available first) for the target dropdown, and `health: [{ part, by, ago }]` (page parts some member could not read).
 Leaders also receive `usage: { day, worker, durable, writes, hours[24], pacePerHour, endOfDay, resetAt, limits, prev }` for the Settings screen.
-Everyone receives `seen: { calls, targets, hosp, hits, missing, mode, warAgo }`: what the worker already knows from the page (calls as one string, enemy statuses, hospital seconds left, newest hit keys, flagged page parts, the mode, seconds since a member last said "war is on").
+Everyone receives `seen: { calls, targets, hosp, hits, missing, mode, forced, warAgo }`: what the worker already knows from the page (calls as one string, enemy statuses, hospital seconds left, newest hit keys, flagged page parts, the mode, seconds since a member last said "war is on").
 Everyone receives `lastMove: { id, n }` (or null): the last card moved by hand. `n` goes up by one at each accepted reorder; the script glows once per new `n`.
-Everyone receives `mode` (`"war"` or `"chain"`). In chain mode `chain.nextBonus` is the next number from `bonusHits` and `claimer` is null.
+Everyone receives `mode` (`"war"` or `"chain"`) and `forced` (`"war"`, `"chain"`, or null when detected automatically). In chain mode `chain.nextBonus` is the next number from `bonusHits` and `claimer` is null.
 Leaders and Chain watchers also receive `online: [names]` for "Who's on". Full control also receives `users: [{ name, ago }]` (logged in during the last 24 h). `chain.standby` is true when no chain is running. Enemies are not sent in chain mode.
 
 CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Listed in config as `catKeyStorage`.

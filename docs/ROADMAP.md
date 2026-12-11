@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-10 (v0.9.4)
+Last update: 2026-12-11 (v0.9.5)
 
 ## Step 0: connection test (DONE)
 
@@ -174,6 +174,15 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [ ] In game, Android Torn PDA: cards, drag handle, the stuck label, the slide.
 - [ ] In game, Full control: tap Move up several times. The card moves away under the finger; tell us if that is annoying.
 
+## v0.9.5: Copy queue spot, force the mode (2026-12-11)
+
+- [x] Copy queue is the last button of the queue section, under Add to queue and Clear queue.
+- [x] Full control can force the mode in Settings: Auto / War / Chain. Forced stays until someone picks Auto, through Clear queue and the 12 h wipe. Scripts send no war reports while forced.
+- [x] README brought up to date.
+- [x] Config `2026-12-11.1`, `latestScript` 0.9.5. `minScript` stays 0.9.2. Terms unchanged.
+- [x] Tests: `worker/test/v095.test.js`, browser test section 20 (faction 96000).
+- [ ] In game: Full control picks War before the war starts, checks the cards, then picks Auto.
+
 ## Postponed from v0.9.4, for after the war (owner, 2026-12-10)
 
 The owner postponed both. Ask for the owner's OK on the second Torn API call and the new terms before building.
@@ -208,7 +217,7 @@ The owner postponed both. Ask for the owner's OK on the second Torn API call and
 ## Step 6: live war
 
 - [ ] Before the war: try chain mode on a normal faction chain (free practice of the queue and alerts).
-- [ ] Whole faction on v0.9.4 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. Collect feedback.
+- [ ] Whole faction on v0.9.5 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. If detection misses it, Full control picks War in Settings. Collect feedback.
 
 ## Ideas on hold
 

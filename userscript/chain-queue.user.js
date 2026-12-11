@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.4
+// @version      0.9.5
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -26,7 +26,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.9.4";
+  const VERSION = "0.9.5";
   const TAG = "[ChainQueue]";
 
   // One copy per page. Two copies would fight over the panel's spot forever and freeze the page.
@@ -629,6 +629,11 @@
       const t = config.timings || {};
       const on = Readers.war(doc, sel);
       const w = this.warOff;
+      // Full control forced the mode: the worker ignores war reports, so send none.
+      if (lastState && lastState.forced) {
+        w.since = 0;
+        return on;
+      }
       if (on) {
         w.since = 0;
         this.share("war", { type: "war", on: true, sig: 2 });
@@ -1704,9 +1709,10 @@
         if (st.health && st.health.length) out.push(this.healthWarning(st.health));
         out.push(this.chainBar(st));
         out.push(this.cards(st, you, admin));
-        out.push(this.copyBar(st));
         if (admin) out.push(this.adminBar());
         else this.adminBarEl = null;
+        // Copy queue is the last button of the queue section (v0.9.5).
+        out.push(this.copyBar(st));
       }
       if (this.flashMsg) out.push(h("div", { class: "cq-flash" }, this.flashMsg));
       // Connection and reader details: not shown to players, kept in the page for checks and tests.
@@ -2311,15 +2317,41 @@
       );
     },
 
-    // Full control: which rules are on. Chosen by the worker on its own, shown here only.
+    // Full control: which rules are on. Auto (detected by the worker), or forced to War or Chain (v0.9.5).
+    // A forced mode stays until someone picks Auto.
     modeLine() {
       const war = workerMode() === "war";
+      const forced = lastState && lastState.forced;
+      const pick = forced || "auto";
+      const opt = (key, label) =>
+        h(
+          "span",
+          {
+            class: "cq-mode-" + key + (pick === key ? " cq-on" : ""),
+            role: "button",
+            onclick: () => {
+              if (pick !== key) act({ type: "mode", force: key });
+            },
+          },
+          label
+        );
+      const now = forced
+        ? (war ? "War" : "Normal chain, no war") + " (forced by Full control)"
+        : war
+          ? "War (detected automatically)"
+          : "Normal chain, no war (detected automatically)";
       return h(
         "div",
         { class: "cq-opt cq-mode-line", style: "margin-top:12px" },
         h("span", { class: "cq-opt-name" }, "Mode"),
-        h("div", {}, war ? "War (detected automatically)" : "Normal chain, no war (detected automatically)"),
-        h("div", { class: "cq-muted" }, war ? "CAT calls and enemy targets are used." : "Members take spots and hit anyone. Switches to War when a war starts.")
+        h("div", { class: "cq-seg cq-mode-seg", style: "margin:2px 0 4px" }, opt("auto", "Auto"), opt("war", "War"), opt("chain", "Chain")),
+        h("div", {}, now),
+        h(
+          "div",
+          { class: "cq-muted" },
+          (war ? "CAT calls and enemy targets are used." : "Members take spots and hit anyone.") +
+            (forced ? " Stays like this until someone picks Auto." : war ? "" : " Switches to War when a war starts.")
+        )
       );
     },
 
@@ -2498,6 +2530,7 @@
     no_slot: "That card is gone (the hit already landed?).",
     bad_reorder: "Cannot move that card.",
     bad_add: "Unknown player name.",
+    bad_mode: "Unknown mode.",
     unauthorized: "Session expired, reconnecting...",
     network: "No connection to Chain Queue. Try again.",
   };

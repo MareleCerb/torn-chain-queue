@@ -114,6 +114,7 @@ export function initialState() {
     lastActivity: null,
     mode: "chain",
     warSeenAt: null,
+    forceMode: null, // set by Full control: "war" or "chain" stays until someone picks Auto (kept through Clear and the 12 h wipe)
     lastMove: null, // last card moved by hand: { id, n }, n goes up by one each time
   };
 }
@@ -386,6 +387,11 @@ function applyWar(state, ev, now, config) {
   // Scripts before v0.9.0 took CAT's bonus row for a war sign (CAT shows it with no war too).
   // Their "war on" is ignored. Newer scripts read Torn's war box and send sig 2.
   if (ev.on && ev.sig !== 2) return null;
+  // Mode forced by Full control: pages cannot switch it. Still note when a war was last seen.
+  if (state.forceMode) {
+    if (ev.on) state.warSeenAt = now;
+    return null;
+  }
   if (ev.on) {
     state.warSeenAt = now;
     if (state.mode !== "war") state.mode = "war";
@@ -393,6 +399,23 @@ function applyWar(state, ev, now, config) {
   }
   const quiet = state.warSeenAt == null || now - state.warSeenAt >= config.timings.warOffSeconds * 1000;
   if (state.mode === "war" && quiet) enterChainMode(state);
+  return null;
+}
+
+// Full control picks the mode by hand: "war", "chain", or "auto" (back to detection).
+// Forced stays until someone picks Auto, through Clear and the 12 h wipe.
+function applyMode(state, ev, player, now) {
+  if (player.role !== "leader") return "forbidden";
+  const force = ev.force;
+  if (!["auto", "war", "chain"].includes(force)) return "bad_mode";
+  state.forceMode = force === "auto" ? null : force;
+  if (force === "war" && state.mode !== "war") {
+    state.mode = "war";
+    state.warSeenAt = now;
+  }
+  if (force === "chain" && state.mode === "war") enterChainMode(state);
+  // Back to Auto during a war: pages have 10 min (warOffSeconds) to say the war is still on.
+  if (force === "auto" && state.mode === "war") state.warSeenAt = now;
   return null;
 }
 
@@ -518,6 +541,7 @@ function applyAdmin(state, ev, player) {
       fresh.health = state.health || {};
       fresh.mode = state.mode || "chain";
       fresh.warSeenAt = state.warSeenAt || null;
+      fresh.forceMode = state.forceMode || null;
       fresh.lastMove = state.lastMove || null;
       Object.assign(state, fresh);
       return null;
@@ -626,6 +650,11 @@ function settle(state, now, config) {
     const fresh = initialState();
     fresh.version = state.version;
     fresh.seq = state.seq;
+    // A forced mode outlives the wipe (only Auto ends it).
+    if (state.forceMode) {
+      fresh.forceMode = state.forceMode;
+      fresh.mode = state.forceMode;
+    }
     Object.assign(state, fresh);
   }
 
@@ -669,6 +698,7 @@ function fingerprint(state) {
     state.hospUntil,
     state.health,
     state.mode,
+    state.forceMode || null,
     state.warSeenAt,
     state.lastMove || null,
   ]);
@@ -719,6 +749,9 @@ export function reduce(prev, ev, ctx) {
       break;
     case "war":
       error = applyWar(state, ev, now, config);
+      break;
+    case "mode":
+      error = applyMode(state, ev, player, now);
       break;
     default:
       error = "bad_type";
@@ -843,6 +876,8 @@ export function view(state, me, now, config) {
     configVersion: config.version,
     asOf: now,
     mode: chainMode ? "chain" : "war",
+    // "war" or "chain" when Full control forced the mode, null when detected automatically.
+    forced: state.forceMode || null,
     chain: {
       count: c.count,
       timer: t == null ? null : Math.round(t * 10) / 10,
@@ -885,6 +920,8 @@ function seenSummary(state, now) {
     hits: (state.hitKeys || []).slice(-HIT_KEYS_SHOWN),
     missing: Object.keys(state.health || {}),
     mode: state.mode || "chain",
+    // Mode forced by Full control: scripts stop sending war reports (the worker ignores them).
+    forced: state.forceMode || null,
     // Seconds since a member last said "war is on" (null: never). Scripts refresh it during a war.
     warAgo: state.warSeenAt == null ? null : Math.max(0, Math.round((now - state.warSeenAt) / 1000)),
   };
