@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.7
+// @version      0.9.8
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -35,7 +35,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.9.7";
+  const VERSION = "0.9.8";
   const TAG = "[ChainQueue]";
 
   // One copy per page. Two copies would fight over the panel's spot forever and freeze the page.
@@ -119,6 +119,8 @@
     else if (!v && awake) goToSleep();
   }
   function goToSleep() {
+    // Keep the panel as tall as it was, so the page does not jump while paused (v0.9.8).
+    if (ui.root && ui.root.isConnected && !ui.keepHeight) ui.keepHeight = ui.root.offsetHeight;
     awake = false;
     pageWatcher.disconnect();
     clearInterval(ticker);
@@ -1123,7 +1125,11 @@
 #chain-queue input[type=checkbox]{accent-color:var(--cq-gold);margin:0}
 #chain-queue textarea{width:100%;min-height:44px;background:var(--cq-field);color:var(--cq-strong);border:1px solid var(--cq-btn-line);border-radius:3px;font:inherit;padding:4px 6px}
 #chain-queue select,#chain-queue input[type=text]{background:var(--cq-field);color:var(--cq-strong);border:1px solid var(--cq-btn-line);border-radius:3px;padding:3px 6px;max-width:180px;font:inherit}
-#chain-queue .cq-toggles{margin:0 0 8px}
+#chain-queue .cq-toggles{margin:0 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#chain-queue .cq-toggles .cq-clear{font-size:10px;padding:3px 9px;text-transform:uppercase;letter-spacing:.5px}
+#chain-queue .cq-style{display:inline-flex;align-items:center;gap:6px}
+#chain-queue .cq-style-now{color:var(--cq-gold-text);font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+#chain-queue .cq-group .cq-who{color:var(--cq-text)}
 #chain-queue .cq-seg{display:inline-flex;border:1px solid var(--cq-btn-line);border-radius:3px;overflow:hidden}
 #chain-queue .cq-seg span{font-size:10px;color:var(--cq-text);padding:3px 9px;cursor:pointer;user-select:none;white-space:nowrap;text-transform:uppercase;letter-spacing:.5px}
 #chain-queue .cq-seg span+span{border-left:1px solid var(--cq-line)}
@@ -1177,7 +1183,6 @@
 #chain-queue .cq-plus-row>.cq-plus{flex:3 1 200px}
 #chain-queue .cq-outneed{flex:1 1 140px;cursor:pointer;justify-content:center}
 #chain-queue .cq-outneed:hover{border-color:var(--cq-gold) !important;color:var(--cq-gold-text) !important}
-#chain-queue .cq-clear-opt .cq-clear{margin-top:6px}
 #chain-queue .cq-flash{color:var(--cq-gold-text);font-size:11px;margin-top:6px}
 #chain-queue .cq-headr button.cq-sound{margin:0;padding:0 6px;font-size:12px;line-height:18px}
 #chain-queue .cq-hint{color:var(--cq-gold-text);font-size:10px;cursor:pointer}
@@ -1208,7 +1213,6 @@
 #chain-queue button.cq-link:hover{background:none;text-decoration:underline}
 #chain-queue .cq-upd{color:var(--cq-text)}
 #chain-queue .cq-notice{background:var(--cq-warn-bg);border:1px solid var(--cq-warn-line);color:var(--cq-strong);padding:8px 10px;margin:0 0 8px;border-radius:4px;line-height:1.5}
-#chain-queue .cq-keep{color:var(--cq-gold-text);font-size:11px;margin:0 0 6px}
 #chain-queue .cq-pausedtag{color:var(--cq-gold-text);font-size:11px;font-weight:700}
 #chain-queue.cq-touch .cq-head{min-height:44px;padding:0 4px 0 10px}
 #chain-queue.cq-touch .cq-headr{min-width:0;gap:4px}
@@ -1229,7 +1233,9 @@
 #chain-queue.cq-touch input[type=range]::-webkit-slider-thumb{width:26px;height:26px;margin-top:-12px}
 #chain-queue.cq-touch input[type=range]::-moz-range-thumb{width:26px;height:26px}
 #chain-queue.cq-touch td{overflow-wrap:anywhere}
-#chain-queue.cq-touch .cq-copy button,#chain-queue.cq-touch .cq-add-open,#chain-queue.cq-touch .cq-clear{width:100%}
+#chain-queue.cq-touch .cq-copy button,#chain-queue.cq-touch .cq-add-open{width:100%}
+#chain-queue.cq-touch .cq-toggles .cq-seg{flex:1 1 auto}
+#chain-queue.cq-touch .cq-toggles .cq-clear{min-height:44px}
 #chain-queue.cq-touch .cq-plus{flex-wrap:wrap}
 #chain-queue.cq-touch .cq-tcard>.cq-addhost{padding:0 8px 8px}
 #chain-queue.cq-touch .cq-addname input{flex-basis:100%}
@@ -1341,6 +1347,20 @@
     const attack = tm.attackAt != null ? tm.attackAt : 60;
     const reset = tm.chainResetSeconds || 300;
     return Math.round(Math.max(0, timer - attack) + i * (reset - attack));
+  }
+
+  // A card's time estimate. Hold: from its place (k) and Torn's timer. Push (v0.9.8): the worker's
+  // time for that hit, counting down here. 0 = the target is out: hit ASAP.
+  function etaSpan(card, i, timer) {
+    const st = lastState;
+    if (st && st.style === "push" && st.mode === "war") {
+      if (card.eta == null || liveChain(st).standby) return null;
+      const left = card.eta - (Date.now() - stateAt) / 1000;
+      return h("span", { class: "cq-eta", "data-push": card.eta }, left <= 0 ? "ASAP" : "~" + fmt(left));
+    }
+    if (timer == null) return null;
+    const k = card.k != null ? card.k : i;
+    return h("span", { class: "cq-eta", "data-k": k }, "~" + fmt(etaFor(k, timer)));
   }
 
   // "0.10.2" is newer than "0.9.0".
@@ -1473,6 +1493,7 @@
       return this.small() ? !this.openSmall : store.get("collapsed", false);
     },
     toggleCollapsed() {
+      this.keepHeight = 0; // the member changed the size on purpose
       if (this.small()) this.openSmall = !this.openSmall;
       else store.set("collapsed", !store.get("collapsed", false));
       this.render();
@@ -1509,6 +1530,10 @@
       const before = this.cardSpots();
       if (!collapsed) place(this.bodyEl, this.body());
       place(this.root, [head, collapsed ? null : this.bodyEl]);
+      // Paused, then reconnecting: the panel keeps its last height. The queue is back: normal height.
+      if (st && this.keepHeight) this.keepHeight = 0;
+      this.root.style.minHeight = this.keepHeight ? this.keepHeight + "px" : "";
+      this.root.style.boxSizing = this.keepHeight ? "border-box" : "";
       this.showMoves(st, collapsed, before);
       checkAlerts();
     },
@@ -1725,8 +1750,7 @@
       if (st) {
         // Who's on and Settings: one toggle row, each part on or off. Who's on comes first.
         const online = Array.isArray(st.online);
-        out.push(this.toggles(st, online));
-        out.push(h("div", { class: "cq-keep" }, "Keep this page in view. Tab away and Chain Queue stops: no alerts."));
+        out.push(this.toggles(st, online, you));
         if (online && store.get("showOnline", true)) out.push(this.whosOn(st.online, st.users));
         if (this.showSettings) out.push(this.settingsPanel(st));
         else {
@@ -1735,7 +1759,7 @@
           this.settingsEl = null;
         }
         if (st.health && st.health.length) out.push(this.healthWarning(st.health));
-        out.push(this.chainBar(st));
+        out.push(this.chainBar(st, admin));
         out.push(this.cards(st, you, admin));
         // Copy queue is the last button of the queue section (v0.9.5).
         out.push(this.copyBar(st));
@@ -1756,7 +1780,8 @@
     },
 
     // One row, like CAT's kill feed switches: Who's on (Full control and Chain watchers) and Settings (everyone).
-    toggles(st, online) {
+    // Clear queue sits at the end of the row (v0.9.8), Full control only.
+    toggles(st, online, you) {
       const seg = h("div", { class: "cq-seg" });
       if (online) {
         const on = store.get("showOnline", true);
@@ -1783,11 +1808,17 @@
           "Settings"
         )
       );
-      return h("div", { class: "cq-toggles" }, seg);
+      let clear = null;
+      if (you && you.role === "leader") {
+        clear = twoTap("Clear queue", "Clear all cards?", () => act({ type: "admin", action: "clear" }));
+        clear.classList.add("cq-clear");
+        clear.setAttribute("aria-label", "Clear queue: removes every card. Calls still up in CAT come back right away.");
+      }
+      return h("div", { class: "cq-toggles" }, seg, clear);
     },
 
     // Chain count, live timer and next bonus. No chain running: the queue waits, no timer.
-    chainBar(st) {
+    chainBar(st, admin) {
       const c = st.chain || {};
       const lc = liveChain(st);
       const count = lc.count != null ? lc.count : c.count;
@@ -1804,14 +1835,36 @@
           );
         }
       }
+      // War only: Push (hit as soon as the target is out) or Hold (hit at 1:00), v0.9.8.
+      // Everyone sees which one is on. Full control and Chain watchers switch it.
+      if (st.mode === "war" && st.style) bits.push(this.styleSwitch(st.style, admin));
       return h("div", { class: "cq-bar" }, bits);
+    },
+
+    styleSwitch(style, admin) {
+      const names = { push: "Push (ATK ASAP)", hold: "Hold (ATK 1:00)" };
+      if (!admin) return h("span", { class: "cq-style" }, h("span", { class: "cq-style-now" }, names[style] || style));
+      const opt = (key) =>
+        h(
+          "span",
+          {
+            class: "cq-style-" + key + (style === key ? " cq-on" : ""),
+            role: "button",
+            onclick: () => {
+              if (style !== key) act({ type: "style", style: key });
+            },
+          },
+          names[key]
+        );
+      return h("span", { class: "cq-style" }, h("span", { class: "cq-seg" }, opt("push"), opt("hold")));
     },
 
     cards(st, you, admin) {
       const list = [];
       const regular = st.slots.filter((c) => c.id && !c.pinned);
       const lc = liveChain(st);
-      const eta = !st.full && !lc.standby ? lc.timer : null;
+      // Hold: estimates follow Torn's timer, one place every 4 min. Push: each card has its own time (etaSpan).
+      const eta = st.style === "push" ? null : !st.full && !lc.standby ? lc.timer : null;
       const touch = touchMode();
       const canOpen = (c) => !!c.id && (admin || (!!c.owner && c.owner === you.name));
       if (this.openCard && !st.slots.some((c) => c.id === this.openCard && canOpen(c))) this.openCard = null;
@@ -1884,14 +1937,15 @@
       const f = new Set(card.flags || []);
       const mine = !!card.owner && card.owner === you.name;
       const order = ["normal", "empty", "bonus", "targetBusy", "taken", "lost", "afk", "outsideNeeded"];
-      const el = h("div", { class: "cq-card", "data-i": i, style: styleCss(order.filter((k) => k === "normal" || f.has(k))) });
+      const el = h("div", { class: card.count > 1 ? "cq-card cq-group" : "cq-card", "data-i": i, style: styleCss(order.filter((k) => k === "normal" || f.has(k))) });
       if (card.id) el.setAttribute("data-id", card.id);
       el.append(h("div", { class: "cq-num" }, "#" + card.n));
 
       const { main, badges } = this.cardText(card, f, mine, chainMode);
       el.append(h("div", { class: "cq-who" }, main, badges));
 
-      if (timer != null) el.append(h("span", { class: "cq-eta", "data-k": i }, "~" + fmt(etaFor(i, timer))));
+      const etaEl = etaSpan(card, i, timer);
+      if (etaEl) el.append(etaEl);
 
       const acts = h("div", { class: "cq-acts" });
       if (card.id) {
@@ -1942,7 +1996,12 @@
       const needed = chainMode ? "Hit needed" : "Outside hit needed";
       const main = [];
       const badges = [];
-      if (!card.id || card.outsideCard) {
+      if (card.count > 1) {
+        // Three or more open slots in a row: one card (v0.9.8).
+        const range = card.count + " open slots, #" + card.n + " to #" + card.nEnd;
+        if (f.has("outsideNeeded")) main.push(h("b", {}, needed + ": anyone can take it"), h("span", { class: "cq-tgt" }, " (" + range + ")"));
+        else main.push(document.createTextNode(range));
+      } else if (!card.id || card.outsideCard) {
         main.push(f.has("outsideNeeded") ? h("b", {}, needed + ": anyone can take it") : document.createTextNode("Open slot"));
       } else {
         main.push(h("span", { class: mine ? "cq-owner cq-mine" : "cq-owner" }, card.owner + (mine ? " (you)" : "")));
@@ -1977,7 +2036,7 @@
       const open = opens && this.openCard === card.id;
       const ri = card.id ? regular.findIndex((c) => c.id === card.id) : -1;
       const el = h("div", {
-        class: "cq-card cq-tcard" + (opens ? " cq-opens" : "") + (open ? " cq-opened" : ""),
+        class: "cq-card cq-tcard" + (card.count > 1 ? " cq-group" : "") + (opens ? " cq-opens" : "") + (open ? " cq-opened" : ""),
         "data-i": i,
         style: styleCss(order.filter((k) => k === "normal" || f.has(k))),
       });
@@ -1988,7 +2047,8 @@
       const line = h("div", { class: "cq-line" });
       if (admin) line.append(ri >= 0 ? this.handle(card.id) : h("span", { class: "cq-nohandle" }));
       line.append(h("div", { class: "cq-num" }, "#" + card.n), h("div", { class: card.id && !card.outsideCard ? "cq-who cq-names" : "cq-who" }, main));
-      if (timer != null) line.append(h("span", { class: "cq-eta", "data-k": i }, "~" + fmt(etaFor(i, timer))));
+      const etaEl = etaSpan(card, i, timer);
+      if (etaEl) line.append(etaEl);
       line.append(h("span", { class: "cq-tchev" }, opens ? "▾" : ""));
       el.append(line);
       if (badges.length) el.append(h("div", { class: "cq-tags" }, badges));
@@ -2398,23 +2458,11 @@
           names
         ),
         h("button", { class: "cq-main", onclick: save }, "Save"),
-        status,
-        // Moved here from under the queue (v0.9.7).
-        h(
-          "div",
-          { class: "cq-opt cq-clear-opt" },
-          h("span", { class: "cq-opt-name" }, "Clear queue"),
-          h("div", { class: "cq-muted" }, "Removes every card. Calls still up in CAT come back right away."),
-          (() => {
-            const b = twoTap("Clear queue", "Clear all cards?", () => act({ type: "admin", action: "clear" }));
-            b.classList.add("cq-clear");
-            return b;
-          })()
-        )
+        status
       );
     },
 
-    // Full control: which rules are on. Auto (detected by the worker), or forced to War or Chain (v0.9.5).
+    // Full control: which rules are on. Auto (detected by the worker), or forced to War or Peace (v0.9.5, Peace was "Chain" before v0.9.8).
     // A forced mode stays until someone picks Auto.
     modeLine() {
       const war = workerMode() === "war";
@@ -2433,15 +2481,15 @@
           label
         );
       const now = forced
-        ? (war ? "War" : "Normal chain, no war") + " (forced by Full control)"
+        ? (war ? "War" : "Peace, no war") + " (forced by Full control)"
         : war
           ? "War (detected automatically)"
-          : "Normal chain, no war (detected automatically)";
+          : "Peace, no war (detected automatically)";
       return h(
         "div",
         { class: "cq-opt cq-mode-line", style: "margin-top:12px" },
         h("span", { class: "cq-opt-name" }, "Mode"),
-        h("div", { class: "cq-seg cq-mode-seg", style: "margin:2px 0 4px" }, opt("auto", "Auto"), opt("war", "War"), opt("chain", "Chain")),
+        h("div", { class: "cq-seg cq-mode-seg", style: "margin:2px 0 4px" }, opt("auto", "Auto"), opt("war", "War"), opt("chain", "Peace")),
         h("div", {}, now),
         h(
           "div",
@@ -2735,6 +2783,10 @@
       if (!lc.standby) {
         for (const el of ui.root.querySelectorAll(".cq-timer")) el.textContent = fmt(lc.timer);
         for (const el of ui.root.querySelectorAll(".cq-eta[data-k]")) el.textContent = "~" + fmt(etaFor(Number(el.getAttribute("data-k")), lc.timer));
+        for (const el of ui.root.querySelectorAll(".cq-eta[data-push]")) {
+          const left = Number(el.getAttribute("data-push")) - (Date.now() - stateAt) / 1000;
+          el.textContent = left <= 0 ? "ASAP" : "~" + fmt(left);
+        }
       }
     }
     const gone = (Date.now() - stateAt) / 1000;
@@ -2851,6 +2903,13 @@
     return m ? m[0] : null;
   }
 
+  // Push (v0.9.8): cards with a player whose time has come (target out of hospital).
+  function readyCards(st) {
+    if (!st || st.mode !== "war" || st.style !== "push" || !Array.isArray(st.slots)) return [];
+    const gone = (Date.now() - stateAt) / 1000;
+    return st.slots.filter((c) => c.owner && c.eta != null && c.eta - gone <= 0);
+  }
+
   const alertState = { key: null, lastBeep: 0, alarmed: false };
   function checkAlerts() {
     const root = ui.root;
@@ -2870,9 +2929,15 @@
       root.classList.toggle("cq-risk", phase === "atRisk");
       const standby = !st || liveChain(st).standby;
       const flicker = !!first && !standby && (phase === "getReady" || phase === "atRisk" || (!!first.id && first.missed > 0));
-      for (const el of root.querySelectorAll(".cq-card.cq-turn")) if (el.getAttribute("data-i") !== "0" || !flicker) el.classList.remove("cq-turn");
-      const el = root.querySelector('.cq-card[data-i="0"]');
-      if (el && flicker) el.classList.add("cq-turn");
+      // Push (v0.9.8): your own cards whose target is out flicker on your screen too (hit ASAP).
+      const lit = new Set(flicker ? ["0"] : []);
+      const me = (st && st.you && st.you.name) || null;
+      if (!standby) for (const c of readyCards(st)) if (c.owner === me) lit.add(String(st.slots.indexOf(c)));
+      for (const el of root.querySelectorAll(".cq-card.cq-turn")) if (!lit.has(el.getAttribute("data-i"))) el.classList.remove("cq-turn");
+      for (const i of lit) {
+        const el = root.querySelector('.cq-card[data-i="' + i + '"]');
+        if (el) el.classList.add("cq-turn");
+      }
     }
 
     // Sounds: once per chain number for the alarm, every 10 s for the beep. A new hit starts over.
@@ -2884,11 +2949,15 @@
     }
     if (!st || !first || !soundOn()) return;
     const you = st.you || {};
+    const push = st.mode === "war" && st.style === "push";
     const mine = !!first.owner && first.owner === you.name;
     const everyone = (first.flags || []).includes("outsideNeeded");
     const now = Date.now();
     const every = ((config.timings && config.timings.beepRepeatSeconds) || 10) * 1000;
-    if (phase === "getReady" && (mine || everyone) && now - alertState.lastBeep >= every) {
+    // Hold: the next card's owner hears the beep from the beep time. Push: the owner of a card whose
+    // target is out hears it right away, until the hit. "Outside hit needed" next: everyone, from the beep time.
+    const myTurn = push ? !liveChain(st).standby && readyCards(st).some((c) => c.owner === you.name) : phase === "getReady" && mine;
+    if ((myTurn || (phase === "getReady" && everyone)) && now - alertState.lastBeep >= every) {
       if (audio.play(SOUNDS.ready)) alertState.lastBeep = now;
     }
     if (phase === "atRisk" && !alertState.alarmed) {

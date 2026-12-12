@@ -205,6 +205,17 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [x] Config `2026-12-12.1`, `latestScript` 0.9.7. `minScript` stays 0.9.2.
 - [ ] Confirm the empty cards are gone on the member's phone.
 
+## v0.9.8: war feedback, round 2 (2026-12-12)
+
+- [x] CAT sync fix: 7 calls in CAT, 5 cards. Cause: a card that left with a hit blocked its CAT call for good, even when the hit was on someone else (Outside hit while the called target traveled). Now only a hit on the called target blocks it, and only for 60 s (`usedCallMs`). Old saved entries are dropped, so missing cards come back on deploy.
+- [x] Chain mode is called Peace for players (code key stays `chain`).
+- [x] War styles: Push (ATK ASAP, default when a war starts) and Hold (ATK 1:00). Full control and Chain watchers switch it in the chain bar. Push: owner beep once the target is out.
+- [x] Three or more open slots in a row: one card.
+- [x] Paused: the panel keeps its height.
+- [x] Keep-in-view line removed from the live panel. Clear queue next to Who's on and Settings.
+- [x] Config `2026-12-12.2`, `latestScript` 0.9.8. `minScript` stays 0.9.2 (older scripts still work; their time estimates ignore Push and grouped slots until they update).
+- [ ] Watch a Push war: gap count and ASAP times right? Is 60 s enough for CAT to drop a call after its target is hit?
+
 ## Postponed from v0.9.4, for after the war (owner, 2026-12-10)
 
 The owner postponed both. Ask for the owner's OK on the second Torn API call and the new terms before building.

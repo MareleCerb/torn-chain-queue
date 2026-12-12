@@ -118,7 +118,8 @@ export function initialState() {
     warSeenAt: null,
     forceMode: null, // set by Full control: "war" or "chain" stays until someone picks Auto (kept through Clear and the 12 h wipe)
     lastMove: null, // last card moved by hand: { id, n }, n goes up by one each time
-    usedCalls: [], // CAT calls whose card left with a hit: no new card until CAT shows a new call (v0.9.7)
+    usedCalls: [], // { id, at }: CAT calls whose card left with a hit on the called target (v0.9.8: expires)
+    warStyle: "push", // war only: "push" (hit as soon as the target is out) or "hold" (hit at 1:00). Push when a war starts
   };
 }
 
@@ -152,13 +153,24 @@ function removeSlot(state, id) {
   state.slots = state.slots.filter((s) => s.id !== id);
 }
 
-// A card left with a hit. CAT cancels a call when its target is hit, so the card only comes
-// back with a new call (new call id). Until CAT drops the old call, it gives no new card.
-function markCallUsed(state, slot) {
+// A card left with a hit. CAT cancels a call when its target is hit, so for a short while
+// (usedCallMs) that call gets no new card: CAT is about to drop it.
+// v0.9.8 fix: only a hit on the called target (or an unknown target) counts. A hit on anyone else
+// (an Outside hit while the called target travels) leaves the call alive in CAT, so it keeps a card.
+// And if CAT still shows the call once usedCallMs is over, it gets a new card at the back:
+// every call visible in CAT has a card.
+function markCallUsed(state, slot, hitTarget, now) {
   if (!slot || !slot.callId) return;
-  if (!state.usedCalls) state.usedCalls = [];
-  if (!state.usedCalls.includes(slot.callId)) state.usedCalls.push(slot.callId);
+  const call = state.calls && state.calls[slot.callId];
+  if (hitTarget && call && call.targetName !== hitTarget) return;
+  state.usedCalls = cleanUsed(state.usedCalls).filter((u) => u.id !== slot.callId);
+  state.usedCalls.push({ id: slot.callId, at: now });
   if (state.usedCalls.length > 200) state.usedCalls = state.usedCalls.slice(-200);
+}
+
+// usedCalls entries from before v0.9.8 were plain ids with no time: they are dropped.
+function cleanUsed(list) {
+  return (Array.isArray(list) ? list : []).filter((u) => u && typeof u === "object" && typeof u.id === "string");
 }
 
 // ---------- message handlers ----------
@@ -212,15 +224,17 @@ function applyCalls(state, ev, now, config) {
 
   state.calls = Object.fromEntries(seen);
   // Calls CAT no longer shows need no memory.
-  state.usedCalls = (state.usedCalls || []).filter((id) => seen.has(id));
+  state.usedCalls = cleanUsed(state.usedCalls).filter((u) => seen.has(u.id));
   return null;
 }
 
 // Every call CAT shows has a card (v0.9.7). A call whose card is gone (Clear, removed, or a bug)
 // gets a new card at the back. Only a call whose card left with a hit stays without one.
-function syncCalls(state, now) {
+function syncCalls(state, now, config) {
   if (state.mode !== "war") return;
-  const used = new Set(state.usedCalls || []);
+  const keep = (config && config.timings && config.timings.usedCallMs) || 60000;
+  state.usedCalls = cleanUsed(state.usedCalls).filter((u) => now - u.at < keep);
+  const used = new Set(state.usedCalls.map((u) => u.id));
   for (const [callId, c] of Object.entries(state.calls || {})) {
     if (used.has(callId)) continue;
     if (state.slots.some((s) => s.callId === callId)) continue;
@@ -418,7 +432,7 @@ function applyWar(state, ev, now, config) {
   }
   if (ev.on) {
     state.warSeenAt = now;
-    if (state.mode !== "war") state.mode = "war";
+    if (state.mode !== "war") enterWarMode(state);
     return null;
   }
   const quiet = state.warSeenAt == null || now - state.warSeenAt >= config.timings.warOffSeconds * 1000;
@@ -434,12 +448,29 @@ function applyMode(state, ev, player, now, config) {
   if (!["auto", "war", "chain"].includes(force)) return "bad_mode";
   state.forceMode = force === "auto" ? null : force;
   if (force === "war" && state.mode !== "war") {
-    state.mode = "war";
+    enterWarMode(state);
     state.warSeenAt = now;
   }
   if (force === "chain" && state.mode === "war") enterChainMode(state, now, config);
   // Back to Auto during a war: pages have 10 min (warOffSeconds) to say the war is still on.
   if (force === "auto" && state.mode === "war") state.warSeenAt = now;
+  return null;
+}
+
+// A war starts: Push (hit as soon as the target is out) until Full control or a Chain watcher picks Hold.
+function enterWarMode(state) {
+  state.mode = "war";
+  state.warStyle = "push";
+}
+
+// Full control and Chain watchers pick how the war chain is hit (v0.9.8).
+// push: every card hits as soon as its target is out of hospital. Open slots show only the gaps
+//   where no target is out in time, to fill with Outside hits.
+// hold: one hit each time the timer reaches 1:00 (to save energy).
+function applyStyle(state, ev, player) {
+  if (!isAdmin(player.role)) return "forbidden";
+  if (!["push", "hold"].includes(ev.style)) return "bad_style";
+  state.warStyle = ev.style;
   return null;
 }
 
@@ -571,6 +602,7 @@ function applyAdmin(state, ev, player) {
       fresh.mode = state.mode || "chain";
       fresh.warSeenAt = state.warSeenAt || null;
       fresh.forceMode = state.forceMode || null;
+      fresh.warStyle = state.warStyle || "push";
       fresh.lastMove = state.lastMove || null;
       Object.assign(state, fresh);
       return null;
@@ -648,7 +680,7 @@ function settle(state, now, config) {
     s.target = c ? { id: c.targetId, name: c.targetName } : "outside";
   }
 
-  syncCalls(state, now);
+  syncCalls(state, now, config);
 
   // Delete after a long silence: nothing reported for idleWipeHours (war over, or chain ended).
   if (state.lastActivity != null && now - state.lastActivity >= tm.idleWipeHours * 3600 * 1000) {
@@ -681,7 +713,7 @@ function finishPending(state, p, config) {
   const ownerHit = !!slot && (hitter == null ? config.unknownHitterIsOwner : hitter === slot.owner);
   if (slot) {
     if (ownerHit || slot.bonusN != null || slot.outsideCard) {
-      markCallUsed(state, slot);
+      markCallUsed(state, slot, p.target, p.at);
       removeSlot(state, slot.id);
     } else {
       slot.pendingN = null;
@@ -693,7 +725,7 @@ function finishPending(state, p, config) {
   if (hitter != null && !ownerHit) {
     const own = upcomingRegular(state).find((s) => s.owner === hitter && hitMatches(state, s, p.target));
     if (own) {
-      markCallUsed(state, own);
+      markCallUsed(state, own, p.target, p.at);
       removeSlot(state, own.id);
     }
   }
@@ -722,6 +754,7 @@ function fingerprint(state) {
     state.health,
     state.mode,
     state.forceMode || null,
+    state.warStyle || "push",
     state.warSeenAt,
     state.lastMove || null,
   ]);
@@ -776,6 +809,9 @@ export function reduce(prev, ev, ctx) {
     case "mode":
       error = applyMode(state, ev, player, now, config);
       break;
+    case "style":
+      error = applyStyle(state, ev, player);
+      break;
     default:
       error = "bad_type";
   }
@@ -797,6 +833,7 @@ export function nextDeadline(state, now, config) {
   const times = [];
   for (const s of state.slots) if (s.graceUntil != null) times.push(s.graceUntil);
   for (const p of state.pending) times.push(p.at + tm.hitWaitMs);
+  for (const u of cleanUsed(state.usedCalls)) times.push(u.at + (tm.usedCallMs || 60000));
   const c = state.chain;
   if (c.count && c.timer != null && c.at != null) {
     for (const mark of [tm.flickerAt, tm.alarmAt]) {
@@ -820,6 +857,7 @@ function displayOrder(state, now, config) {
   for (const s of state.slots) if (s.bonusN != null && s.pendingN == null && s.bonusN > count) pinned.set(s.bonusN, s);
   const t = now == null ? null : timerNow(state.chain, now);
   const live = config != null && !!state.chain.count && t != null && t > 0;
+  if (live && pushing(state)) return pushOrder(state, now, config, regular, pinned, count, t);
   const waits = new Map();
   if (live) for (const s of regular) waits.set(s, waitIndex(state, s, now, config));
   const list = [];
@@ -843,6 +881,92 @@ function displayOrder(state, now, config) {
   return list;
 }
 
+// War in Push style (v0.9.8).
+function pushing(state) {
+  return state.mode === "war" && (state.warStyle || "push") === "push";
+}
+
+// Push order (v0.9.8): each card hits as soon as its target is out of hospital.
+// Cards whose target is out go first, first come, first served (hit ASAP).
+// Then cards on hospital targets, by when their target gets out, if it gets out before the chain
+// timer runs out (with pushMarginSeconds to spare). Otherwise: a gap. Each gap place is an open slot
+// for an Outside hit at 1:00, which buys about 4 min, until the next target is out.
+// A card moved by hand, an "Outside hit needed" card and an Outside card count as ready.
+// Each entry has `eta`: seconds from now to that hit.
+function pushOrder(state, now, config, regular, pinned, count, t) {
+  const tm = config.timings;
+  const reset = tm.chainResetSeconds;
+  const margin = tm.pushMarginSeconds != null ? tm.pushMarginSeconds : 30;
+  const avail = (s) => {
+    if (s.moved || s.outsideCard) return 0;
+    const enemy = s.target && s.target !== "outside" ? s.target.id : null;
+    if (!enemy || state.targets[enemy] !== "Hospital") return 0;
+    return hospLeft(state, enemy, now) || 0;
+  };
+  const rest = regular.map((s) => ({ s, a: avail(s) }));
+  const list = [];
+  let at = 0; // when the previous hit lands (seconds from now)
+  let dies = t; // when the chain runs out if nobody hits
+  let n = count + 1;
+  for (let i = 0; rest.length && i < 10000; i++, n++) {
+    const b = pinned.get(n);
+    if (b) {
+      list.push({ n, slot: b, wait: false, eta: Math.round(at) });
+      dies = at + reset;
+      continue;
+    }
+    let k = rest.findIndex((x) => x.a <= at);
+    let hitAt = at;
+    if (k < 0) {
+      let best = -1;
+      rest.forEach((x, j) => {
+        if (best < 0 || x.a < rest[best].a) best = j;
+      });
+      if (best >= 0 && rest[best].a <= dies - margin) {
+        k = best;
+        hitAt = rest[best].a;
+      }
+    }
+    if (k < 0) {
+      // Gap: nobody is out in time. An Outside hit when the timer reaches 1:00.
+      hitAt = Math.max(at, dies - tm.attackAt);
+      list.push({ n, slot: null, wait: false, eta: Math.round(hitAt) });
+    } else {
+      const x = rest.splice(k, 1)[0];
+      list.push({ n, slot: x.s, wait: x.a > 0, eta: Math.round(hitAt) });
+    }
+    at = hitAt;
+    dies = at + reset;
+  }
+  return list;
+}
+
+// Three or more open slots in a row show as one card (v0.9.8): a target that gets out in 4 h
+// would otherwise push 60 empty rows. A bonus number keeps its own card.
+const GROUP_MIN = 3;
+function groupOpenSlots(cards) {
+  const out = [];
+  let run = [];
+  const flush = () => {
+    if (run.length >= GROUP_MIN) {
+      const first = run[0];
+      const last = run[run.length - 1];
+      out.push({ ...first, nEnd: last.n, count: run.length, flags: [...new Set(run.flatMap((c) => c.flags))] });
+    } else out.push(...run);
+    run = [];
+  };
+  for (const c of cards) {
+    const open = c.id == null && !c.flags.includes("bonus");
+    if (open) run.push(c);
+    else {
+      flush();
+      out.push(c);
+    }
+  }
+  flush();
+  return out;
+}
+
 export function view(state, me, now, config) {
   const tm = config.timings;
   const c = state.chain;
@@ -856,8 +980,13 @@ export function view(state, me, now, config) {
   const pinned = new Map();
   for (const s of state.slots) if (s.bonusN != null && s.pendingN == null && s.bonusN > count) pinned.set(s.bonusN, s);
   let n = count + 1 + list.length;
+  const push = pushing(state);
+  const step = tm.chainResetSeconds - tm.attackAt;
+  const lastEta = list.length && list[list.length - 1].eta != null ? list[list.length - 1].eta : null;
+  let extra = 0;
   while (list.length < shown) {
-    list.push({ n, slot: pinned.get(n) || null });
+    extra += 1;
+    list.push({ n, slot: pinned.get(n) || null, eta: lastEta != null ? lastEta + extra * step : null });
     n += 1;
   }
 
@@ -865,7 +994,7 @@ export function view(state, me, now, config) {
   // No chain running (count 0, or the timer ran out): the queue waits. No timers, no alarms.
   const standby = !c.count || t == null || t <= 0;
   const bonusHits = new Set(config.bonusHits || []);
-  const cards = list.map(({ n, slot, wait }, i) => {
+  const cards = list.map(({ n, slot, wait, eta }, i) => {
     const flags = [];
     // War mode: CAT's next bonus and claimed bonus slots. Chain mode: Torn's bonus numbers.
     if (chainMode ? bonusHits.has(n) : n === c.nextBonus || (slot && slot.bonusN != null)) flags.push("bonus");
@@ -904,8 +1033,11 @@ export function view(state, me, now, config) {
     }
     // Nobody ready for the next hit: anyone can take it with an outside hit.
     if (i === 0 && !flags.includes("outsideNeeded") && (!slot || flags.includes("afk"))) flags.push("outsideNeeded");
-    if (!full && !standby) {
-      card.eta = Math.round(Math.max(0, t - tm.attackAt) + i * (tm.chainResetSeconds - tm.attackAt));
+    // k: place from the head (Hold estimates count places). Push: eta comes from the push order.
+    card.k = i;
+    if (!standby && push && eta != null) card.eta = eta;
+    else if (!full && !standby) {
+      card.eta = Math.round(Math.max(0, t - tm.attackAt) + i * step);
     }
     return card;
   });
@@ -929,7 +1061,9 @@ export function view(state, me, now, config) {
     alert: state.alert,
     queued,
     full,
-    slots: cards,
+    // War only: "push" (hit as soon as the target is out) or "hold" (hit at 1:00).
+    style: chainMode ? null : state.warStyle || "push",
+    slots: groupOpenSlots(cards),
     lastMove: state.lastMove || null,
     bonus: bonus ? { n: bonus.bonusN, owner: bonus.owner } : null,
     you: me ? { name: me.name, role: me.role } : null,

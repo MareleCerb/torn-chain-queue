@@ -15,7 +15,9 @@ https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/ch
 
 Needs CAT Script v3 with your API key set. Go to your faction page or chain view and click Accept.
 
-## Current stage: v0.9.7, Step 6 (first live war) in progress
+## Current stage: v0.9.8, Step 6 (first live war) in progress
+
+- v0.9.8: CAT sync fix (a card used for a hit on someone else no longer loses its CAT call); Chain mode renamed Peace; war has two styles, Push (ATK ASAP, the default when a war starts) and Hold (ATK 1:00), switched by Full control and Chain watchers; three or more open slots in a row show as one card; the panel keeps its height while paused; Clear queue sits next to Who's on and Settings; the keep-in-view line under them is gone.
 
 - v0.9.7: every CAT call has a card; a hit removes the hitter's card; cards on hospital targets wait at the spot where the target is out, with open slots in front; "Outside hit needed" button; "Add player to queue by name" sits in the first open slot; Clear queue moved to admin Settings; name box fix on phones.
 - v0.9.6: Torn rules check. Terms fixed (Data storage is Persistent, outside services listed), the CAT key places are built into the script, old Step 0 test script removed. Everyone is asked to accept the terms again.

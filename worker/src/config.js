@@ -3,10 +3,10 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-12.1",
+  version: "2026-12-12.2",
 
   // Newest member script. "Check for updates" in Settings compares with this. Bump it with every script release.
-  latestScript: "0.9.7",
+  latestScript: "0.9.8",
 
   // Oldest member script allowed. Scripts before 0.9.2 kept working in a background tab, which Torn does not allow.
   minScript: "0.9.2",
@@ -96,6 +96,8 @@ export const CONFIG = {
     healthStableSeconds: 10, // a page part must be missing this long before leaders are warned
     warRefreshSeconds: 180, // during a war, one member says "war is still on" this often
     warOffSeconds: 600, // no "war is on" for this long, and a page says no war: back to chain mode
+    usedCallMs: 60000, // a card left with a hit on its called target: CAT drops that call within this time. Still shown after: new card at the back
+    pushMarginSeconds: 30, // Push: a hospital target counts only if it gets out this long before the chain timer runs out
     presenceGraceSeconds: 30, // "Who's on": a member stays listed this long after their link drops (Torn PDA reconnects in about 1 s)
   },
 

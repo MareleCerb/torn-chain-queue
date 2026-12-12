@@ -4,7 +4,12 @@ Companion userscript to CAT Script v3 (Torn faction war tool by JESUUS [2353554]
 
 Two modes, switched on their own (v0.8.0):
 - **War mode**: a war is on. CAT calls, enemy targets, hospital check, CAT bonus claims.
-- **Chain mode**: no war. Every card is Outside, joined with "+ Take a spot". Bonus numbers come from Torn's bonus list.
+- **Peace mode** (called Chain mode before v0.9.8; the code still says `chain`): no war. Every card is Outside, joined with "+ Take a spot". Bonus numbers come from Torn's bonus list.
+
+War has two styles (v0.9.8), picked by Full control and Chain watchers:
+- **Push (ATK ASAP)**, the default each time a war starts: every card hits as soon as its target is out of hospital. Cards on a target that is out show "ASAP". Cards on hospital targets come in the order their targets get out, at that time. Open slots show only the gaps: no target is out before the chain timer runs out (30 s spare, `pushMarginSeconds`), so an Outside hit is needed. One open slot per Outside hit at 1:00 (each buys about 4 min), until the next target is out. The owner of a card whose target is out hears the beep every 10 s until the hit, and that card flickers on the owner's screen. "Outside hit needed" next: everyone hears the beep from their beep time. The alarm at 0:30 stays.
+- **Hold (ATK 1:00)**: one hit each time the timer reaches 1:00, to save energy. Hospital order and alerts as below.
+- Everyone sees which style is on, in the chain bar. Full control and Chain watchers switch it there. It stays through Clear queue.
 
 The mode never changes where the panel shows (v0.9.1): faction page, player list view and chain view, always.
 
@@ -28,7 +33,8 @@ Full build plan doc (Claude Doc): https://claude.ai/artifact/T1nDu9ZKp7ymzzu7uHU
 
 CAT allows only one active call per member, so Call gives at most one spot. Extra spots come from +.
 
-Every CAT call has a card (v0.9.7). A call whose card is gone (removed with ✕, Clear queue, or lost by a bug) gets a new card at the back on the next update. One exception: CAT cancels a call when its target is hit, so a card that left with a hit gets no new card from that same call. It comes back only with a new call, at the back.
+Every CAT call has a card (v0.9.7). A call whose card is gone (removed with ✕, Clear queue, or lost by a bug) gets a new card at the back on the next update. One exception: CAT cancels a call when its target is hit, so a card that left with a hit on its called target gets no new card from that same call for 60 s (`usedCallMs`), while CAT drops it.
+Fix v0.9.8 (cards missing in war, 2026-12-12): before, a card that left with any hit blocked its call for good. A member whose called target was traveling took their turn with an Outside hit: the call stayed in CAT, the card never came back. Now a hit on someone else never blocks the call, and a call still in CAT after 60 s gets its card back at the back.
 
 Hospital order (v0.9.7, replaces the hospital check): a card whose target is in hospital waits for its spot, the first place whose turn comes after the target is out. Each turn is about 4 min (turn of card i = time until the timer reaches 1:00, plus 4 min per card before it). Ready cards fill the places in front of it, first come, first served. Not enough ready cards: open slots sit in front of it (the first one says "Outside hit needed: anyone can take it"). So cards on hospital targets end up ordered by when their target gets out. This holds for any card on a hospital target, also a target that goes to hospital after the call. A card moved by hand (arrows, drag) stays where it was put and moves up with the queue. No chain running: no waiting, first come, first served. The card shows "hospitalized, out in 12:30".
 
@@ -131,7 +137,10 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 - Leader, Full control and Chain watchers: on every card, a target dropdown (Outside + enemies, unavailable ones marked), up/down arrows, remove. Drag and drop on desktop.
 - Add by name (v0.9.7): the button "Add player to queue by name" sits in the first open slot (the "Outside hit needed" one too), or in the + Take a spot card when no slot is open. The name box stays hidden until the button is pressed, then shows with two small buttons, "Add" and "Cancel".
 - Next to + Take a spot (v0.9.7): "Outside hit needed" ("Hit needed" outside a war), for Full control and Chain watchers.
-- Clear queue (v0.9.7): in admin Settings (Full control only), no longer under the queue.
+- Clear queue (v0.9.8): in the toggle row, right after Who's on and Settings (Full control only). Two taps.
+- Open slots (v0.9.8): three or more in a row show as one card, "16 open slots, #60 to #75" (with "Outside hit needed" in front when it is the next hit). Two stay as two cards. A bonus number keeps its own card.
+- Paused (v0.9.8): the panel keeps its height while it says "Paused", so the page does not move when the member tabs out and back.
+- The "Keep this page in view" line under the toggle row is gone (v0.9.8). The consent screen and the Paused panel still say it.
 - Remove and Clear need a second tap within 3 s (no browser pop-ups).
 - Redraw (v0.9.4): text boxes, sliders and an open dropdown stay in place while the rest is redrawn around them. Only a drag holds the panel back; it redraws right after.
 
@@ -189,6 +198,11 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Daily limit (2026-12-06) | If the free plan runs out, every panel says so and shows when it comes back (00:00 UTC, in the member's own time) |
 | Every war (2026-12-09) | The script is for every kind of war. Docs and code never single out one kind |
 | Chain mode (2026-12-09) | Outside a war the script runs on the chain view, Outside hits only. Hold mode: one hit each time the timer reaches 1:00 (no push mode: pushing needs no queue) |
+| Peace (2026-12-12) | "Chain" mode is called Peace for players. Settings: Auto / War / Peace |
+| Push and Hold (2026-12-12) | Two war styles. Push (ATK ASAP): hit as soon as the target is out, open slots only show the gaps to fill with Outside hits (enough to reach the next target). Hold (ATK 1:00): today's 1:00 rule. Push when a war starts. Full control and Chain watchers switch it. Push: the card's owner hears a beep once their target is out |
+| Open slots grouped (2026-12-12) | Three or more open slots in a row: one card |
+| Paused height (2026-12-12) | The panel keeps its size while paused |
+| Clear queue spot (2026-12-12, replaces v0.9.7) | Next to Who's on and Settings |
 | Auto mode switch (2026-12-09, changed 2026-12-11) | The script detects a war by itself and switches. Full control can force War or Chain (see below) |
 | Bonus in chain mode (2026-12-09) | Whoever's card lands on a bonus number gets the bonus style. No claim |
 | Who's on (2026-12-09) | Own section, can be hidden. Full control and Chain watchers only |
@@ -373,7 +387,8 @@ Leaders and Chain watchers also receive `enemies: [{ id, name, status, ok }]` (a
 Leaders also receive `usage: { day, worker, durable, writes, hours[24], pacePerHour, endOfDay, resetAt, limits, prev }` for the Settings screen.
 Everyone receives `seen: { calls, targets, hosp, hits, missing, mode, forced, warAgo }`: what the worker already knows from the page (calls as one string, enemy statuses, hospital seconds left, newest hit keys, flagged page parts, the mode, seconds since a member last said "war is on").
 Everyone receives `lastMove: { id, n }` (or null): the last card moved by hand. `n` goes up by one at each accepted reorder; the script glows once per new `n`.
-Everyone receives `mode` (`"war"` or `"chain"`) and `forced` (`"war"`, `"chain"`, or null when detected automatically). In chain mode `chain.nextBonus` is the next number from `bonusHits` and `claimer` is null.
+Everyone receives `style` (v0.9.8: `"push"` or `"hold"` in war, null in Peace). Message `{ type: "style", style }` (Full control and Chain watchers). Cards carry `k` (place from the head) and, in Push, `eta` from the push order. Grouped open slots carry `count` and `nEnd`.
+Everyone receives `mode` (`"war"` or `"chain"`; `chain` is Peace) and `forced` (`"war"`, `"chain"`, or null when detected automatically). In chain mode `chain.nextBonus` is the next number from `bonusHits` and `claimer` is null.
 Leaders and Chain watchers also receive `online: [names]` for "Who's on". Full control also receives `users: [{ name, ago }]` (logged in during the last 24 h). `chain.standby` is true when no chain is running. Enemies are not sent in chain mode.
 
 CAT key location (from CAT's public code, 2026-12-05): page `localStorage`, `cat_api_key_script`, fallback `cat_torn_api_key`, plain text. Built into the script as `CAT_KEY_NAMES` (from 0.9.6). The server cannot change it. Config `catKeyStorage` stays only for scripts before 0.9.6.

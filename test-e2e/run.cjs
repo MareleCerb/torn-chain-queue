@@ -54,7 +54,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.7\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
+  check(/Chain Queue Script v0\.9\.8\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
   check(await p.evaluate(() => {
     const box = document.querySelector("#chain-queue .cq-settings");
     return box.lastElementChild.classList.contains("cq-foot");
@@ -114,7 +114,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.7/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v0\.9\.8/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -213,6 +213,17 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   });
   await cards.click("text=Accept");
   t = await waitText(cards, /Chain 398[\s\S]*#399[\s\S]*5 in queue/);
+  // v0.9.8: a war starts in Push. Full control switches to Hold here (the checks below count places at 1:00).
+  await cards.locator("#chain-queue .cq-style-push.cq-on").first().waitFor({ timeout: 8000 }).catch(() => {});
+  const styleText = await cards.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-style [role=button]")].map((e) => e.textContent).join(" / "));
+  check((await cards.locator("#chain-queue .cq-style-push.cq-on").count()) === 1 && styleText === "Push (ATK ASAP) / Hold (ATK 1:00)", "war starts in Push, Full control sees the Push / Hold switch (" + styleText + ")");
+  check((await cards.locator("#chain-queue .cq-eta", { hasText: "ASAP" }).count()) >= 1, "Push: cards on a target that is out say ASAP");
+  check(!/Keep this page in view\. Tab away/.test(t), "the keep-in-view line is gone from the live panel");
+  check(await cards.evaluate(() => { const r = document.querySelector("#chain-queue .cq-toggles"); return !!r && !!r.querySelector(".cq-settings-btn") && !!r.querySelector(".cq-clear"); }), "Clear queue sits in the row with Who's on and Settings");
+  await cards.click("#chain-queue .cq-style-hold");
+  await cards.locator("#chain-queue .cq-style-hold.cq-on").first().waitFor({ timeout: 8000 }).catch(() => {});
+  check((await cards.locator("#chain-queue .cq-style-hold.cq-on").count()) === 1, "Hold picked: lit for everyone");
+  await cards.waitForTimeout(800);
   const cardTexts = () => cards.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-card")].map((c) => c.innerText.replace(/\s+/g, " ").trim()));
   let ct = await cardTexts();
   check(ct.length === 9 && /Take a spot/.test(ct[7]) && /Outside hit needed/.test(ct[8]), "5 queued: 7 cards (5 filled, 2 open) plus the + slot and Outside hit needed (" + ct.length + ")");
@@ -266,9 +277,9 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   ct = await cardTexts();
   check(ct.some((x) => /Mate on Outside/.test(x)), "leader adds a player by name");
   check((await cards.locator("#chain-queue .cq-add-input").count()) === 0, "after Add the box hides again");
-  check((await cards.locator("#chain-queue .cq-cards .cq-clear").count()) === 0, "Clear queue is no longer under the queue");
+  check((await cards.locator("#chain-queue .cq-cards .cq-clear").count()) === 0, "Clear queue is not under the queue");
   await cards.click("#chain-queue .cq-settings-btn");
-  check((await cards.locator("#chain-queue .cq-admin-settings .cq-clear").count()) === 1, "Clear queue is in admin Settings");
+  check((await cards.locator("#chain-queue .cq-admin-settings .cq-clear").count()) === 0, "Clear queue is no longer in admin Settings (v0.9.8)");
   await cards.click("#chain-queue .cq-settings-btn");
   // v0.9.7: Outside hit needed, next to + Take a spot.
   check((await cards.locator("#chain-queue .cq-plus-row .cq-outneed").innerText()) === "Outside hit needed", "Outside hit needed sits next to + Take a spot");
@@ -334,8 +345,13 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check((await al.locator("#chain-queue .cq-sound").innerText()) === "🔊", "sound button shows sound on by default");
   const alertyApi = await api("/login", null, { key: "HHHHHHHHHHHHHHHH" });
   const buddy = await api("/login", null, { key: "IIIIIIIIIIIIIIII" });
+  // These checks are for Hold (1:00). A war starting sets Push, so pick Hold once the war is seen.
+  await waitText(al, /Mode: war/);
+  await api("/send", alertyApi.token, { type: "style", style: "hold" });
   await api("/send", alertyApi.token, { type: "join" });
   await api("/send", buddy.token, { type: "join" });
+  await al.locator("#chain-queue .cq-style-hold.cq-on").first().waitFor({ timeout: 8000 }).catch(() => {});
+  await al.evaluate(() => { window.__tones.length = 0; });
   await api("/send", buddy.token, { type: "chain", count: 100, timer: 75 });
   await waitText(al, /2 in queue/);
   const beeps = () => al.evaluate(() => window.__tones.filter((f) => f === 1320).length);
@@ -504,7 +520,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/\+ Take a spot\s*$/m.test(t) && !/Outside/.test(t), "chain mode: no 'Outside' anywhere, the + card says Take a spot");
   await ch.click("#chain-queue .cq-settings-btn");
   t = await waitText(ch, /detected automatically/);
-  check(/Normal chain, no war \(detected automatically\)/.test(t), "admin Settings shows the mode");
+  check(/Peace, no war \(detected automatically\)/.test(t) && (await ch.locator("#chain-queue .cq-mode-chain").innerText()) === "PEACE", "admin Settings shows the mode, Chain is now called Peace");
   await ch.click("#chain-queue .cq-settings-btn");
 
   // Copy queue: one line, names and hit numbers.
@@ -766,7 +782,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   await vw.locator("#chain-queue").screenshot({ path: "/tmp/cq-14-consent.png" });
   await vw.click("text=Accept");
   t = await waitText(vw, /live stream/);
-  check(/Keep this page in view\. Tab away and Chain Queue stops: no alerts\./.test(t), "live panel: the reminder shows");
+  check(!/Keep this page in view\. Tab away/.test(t), "live panel: no reminder line (v0.9.8)");
   await vw.waitForTimeout(3500);
   // Control: while looking, the same page changes do send and do sound.
   const c0 = vw.sent.length, ct0 = await tones(vw);
@@ -775,8 +791,11 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   // Hide right after a change: what was read but not sent yet is thrown away.
   await churn(vw);
   await vw.waitForTimeout(300);
+  const hLive = await vw.evaluate(() => document.querySelector("#chain-queue").getBoundingClientRect().height);
   await look(vw, "hidden");
   await dead(vw, "tab hidden");
+  const hPaused = await vw.evaluate(() => document.querySelector("#chain-queue").getBoundingClientRect().height);
+  check(Math.abs(hPaused - hLive) <= 1, "paused: the panel keeps its height, nothing moves (" + Math.round(hLive) + " / " + Math.round(hPaused) + " px)");
   await vw.locator("#chain-queue").screenshot({ path: "/tmp/cq-15-paused.png" });
   await look(vw, "on");
   t = await waitText(vw, /live stream/);
@@ -885,13 +904,30 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
     await fp.waitForTimeout(16000);
     check(count(fp, "war") === warBefore && /Mode: war/.test(await text(fp)), "forced War: the page sends no war reports and stays in war (" + (count(fp, "war") - warBefore) + " sent)");
     await fp.click("#chain-queue .cq-mode-chain");
-    t = await waitText(fp, /Normal chain, no war \(forced/);
+    t = await waitText(fp, /Peace, no war \(forced/);
     check(/Mode: chain/.test(t), "Chain picked: back to chain mode, forced");
     await fp.click("#chain-queue .cq-mode-auto");
-    t = await waitText(fp, /Normal chain, no war \(detected automatically\)/);
+    t = await waitText(fp, /Peace, no war \(detected automatically\)/);
     check((await fp.locator("#chain-queue .cq-mode-auto.cq-on").count()) === 1, "Auto picked: detection again");
     await fp.locator("#chain-queue").screenshot({ path: "/tmp/cq-20-mode.png" });
     await fp.close();
+  }
+
+  out("--- 21. v0.9.8: three or more open slots in a row show as one card");
+  {
+    const chy = await api("/login", null, { key: "LLLLLLLLLLLLLLLL" });
+    await api("/send", chy.token, { type: "admin", action: "clear" });
+    await api("/send", chy.token, { type: "chain", count: 50, timer: 200 });
+    await api("/send", chy.token, { type: "join" });
+    const gp = await newPage(browser, { catKey: "LLLLLLLLLLLLLLLL" });
+    await gp.click("text=Accept");
+    await waitText(gp, /1 in queue/);
+    const g = gp.locator("#chain-queue .cq-card.cq-group");
+    await g.first().waitFor({ timeout: 8000 }).catch(() => {});
+    const gt = (await g.count()) === 1 ? (await g.innerText()).replace(/\s+/g, " ") : "";
+    check(/4 open slots, #52 to #55/.test(gt), "one card for 4 open slots in a row (" + gt + ")");
+    await gp.locator("#chain-queue").screenshot({ path: "/tmp/cq-21-group.png" });
+    await gp.close();
   }
 
   await browser.close();

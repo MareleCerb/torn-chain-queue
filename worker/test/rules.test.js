@@ -17,7 +17,8 @@ import {
 
 const T0 = 1_000_000_000;
 // These tests play during a war (CAT on the page). Chain mode has its own tests.
-const warRoom = () => ({ ...initialState(), mode: "war", warSeenAt: T0 });
+// Hold style (one hit at 1:00): Push has its own tests.
+const warRoom = () => ({ ...initialState(), mode: "war", warSeenAt: T0, warStyle: "hold" });
 const KIWI = { name: "KiwiGuy26", role: "member" };
 const HASHUL = { name: "Hashul", role: "member" };
 const ROELER = { name: "RoelerNL", role: "member" };
@@ -37,6 +38,11 @@ function apply(state, ev, now = T0, player = KIWI) {
 
 function call(callId, caller, targetId, targetName) {
   return { callId, caller, targetId, targetName };
+}
+
+// Grouped open slots (v0.9.8) back to one entry per place.
+function flat(slots) {
+  return slots.flatMap((c) => (c.count ? Array.from({ length: c.count }, (_, j) => ({ ...c, n: c.n + j })) : [c]));
 }
 
 function owners(state) {
@@ -558,7 +564,7 @@ describe("hospital order: the card waits at its spot, open slots in front", () =
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn }] });
     return apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
   }
-  const shape = (s, now = T0) => view(s, null, now, CONFIG).slots.map((c) => c.owner || "-");
+  const shape = (s, now = T0) => flat(view(s, null, now, CONFIG).slots).map((c) => c.owner || "-");
 
   it("target out before the turn: the card keeps its place", () => {
     let s = liveRoom();
@@ -575,7 +581,7 @@ describe("hospital order: the card waits at its spot, open slots in front", () =
     const v = view(s, null, T0, CONFIG);
     expect(v.queued).toBe(1);
     expect(v.slots[0].flags).toContain("outsideNeeded");
-    expect(v.slots[4]).toMatchObject({ owner: "KiwiGuy26", hospWait: true, targetOutIn: 900, eta: 1080 });
+    expect(flat(v.slots)[4]).toMatchObject({ owner: "KiwiGuy26", hospWait: true, targetOutIn: 900, eta: 1080 });
     s = apply(s, { type: "join" }, T0, ROELER);
     expect(shape(s).slice(0, 5)).toEqual(["RoelerNL", "-", "-", "-", "KiwiGuy26"]);
     s = apply(s, { type: "join" }, T0, HASHUL);
@@ -719,7 +725,7 @@ describe("v0.9.7: kill feed hits remove the hitter's card", () => {
     s = apply(s, { type: "hit", n: 218, hitter: "RoelerNL", target: "OynxVale" }, T0 + 10000);
     s = apply(s, { type: "chain", count: 218, timer: 300 }, T0 + 10000);
     expect(owners(s)).toEqual(["KiwiGuy26"]);
-    expect(s.usedCalls).toEqual(["c1"]);
+    expect(s.usedCalls.map((u) => u.id)).toEqual(["c1"]);
   });
 });
 
@@ -762,8 +768,10 @@ describe("v0.9.7: Outside hit needed card", () => {
 describe("outside hit needed", () => {
   it("shows on the first card when nobody is queued", () => {
     const v = view(liveRoom(), null, T0, CONFIG);
+    // Five open slots in a row: one card (v0.9.8), flagged like its first place.
+    expect(v.slots).toHaveLength(1);
+    expect(v.slots[0]).toMatchObject({ n: 218, nEnd: 222, count: 5 });
     expect(v.slots[0].flags).toEqual(["empty", "outsideNeeded"]);
-    expect(v.slots[1].flags).toEqual(["empty"]);
   });
 
   it("anyone taking it with + becomes first", () => {
@@ -792,7 +800,7 @@ describe("slot display math (handoff table)", () => {
       let s = liveRoom();
       for (let i = 0; i < q; i++) s = apply(s, { type: "join" }, T0, { name: "P" + i, role: "member" });
       const v = view(s, null, T0, CONFIG);
-      expect(v.slots).toHaveLength(shown);
+      expect(flat(v.slots)).toHaveLength(shown);
       expect(v.full).toBe(q >= 10);
     });
   }
@@ -811,7 +819,7 @@ describe("slot display math (handoff table)", () => {
 
   it("numbers slots from the next chain hit", () => {
     const v = view(liveRoom(), null, T0, CONFIG);
-    expect(v.slots.map((c) => c.n)).toEqual([218, 219, 220, 221, 222]);
+    expect(flat(v.slots).map((c) => c.n)).toEqual([218, 219, 220, 221, 222]);
   });
 });
 
