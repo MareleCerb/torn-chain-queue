@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-11 (v0.9.6)
+Last update: 2026-12-12 (v0.9.7)
 
 ## Step 0: connection test (DONE)
 
@@ -193,6 +193,17 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [x] Config `2026-12-11.2`, `latestScript` 0.9.6. `minScript` stays 0.9.2.
 - [ ] Remove `catKeyStorage` from the config once the whole faction is on 0.9.6.
 - [ ] After the faction OKs it: git tag `v0.9.6`, then send the review mail to Velthir.
+
+## v0.9.7: war feedback (2026-12-12)
+
+- [x] Every CAT call has a card. A card that left with a hit comes back only with a new call, at the back (`usedCalls`).
+- [x] Kill feed: a hit removes the hitter's own card on the target they hit.
+- [x] Hospital order: a card on a hospital target waits at the first place whose turn comes after the target is out. Open slots in front of it when the queue is short. Replaces the hospital check. Cards moved by hand stay put.
+- [x] "Outside hit needed" button next to + Take a spot (Full control and Chain watchers): a card at #1 that anyone can take.
+- [x] "Add player to queue by name" in the first open slot (or the + card when none). Box hidden until the button, then Add / Cancel. Clear queue moved to admin Settings.
+- [x] Name box on phone cards: no longer depends on the browser growing it (a member saw empty cards on Torn PDA, Android WebView 158). Cause on his page still to confirm.
+- [x] Config `2026-12-12.1`, `latestScript` 0.9.7. `minScript` stays 0.9.2.
+- [ ] Confirm the empty cards are gone on the member's phone.
 
 ## Postponed from v0.9.4, for after the war (owner, 2026-12-10)
 

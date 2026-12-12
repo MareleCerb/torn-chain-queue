@@ -15,8 +15,9 @@ https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/ch
 
 Needs CAT Script v3 with your API key set. Go to your faction page or chain view and click Accept.
 
-## Current stage: v0.9.6 done, Step 6 (first live war) next
+## Current stage: v0.9.7, Step 6 (first live war) in progress
 
+- v0.9.7: every CAT call has a card; a hit removes the hitter's card; cards on hospital targets wait at the spot where the target is out, with open slots in front; "Outside hit needed" button; "Add player to queue by name" sits in the first open slot; Clear queue moved to admin Settings; name box fix on phones.
 - v0.9.6: Torn rules check. Terms fixed (Data storage is Persistent, outside services listed), the CAT key places are built into the script, old Step 0 test script removed. Everyone is asked to accept the terms again.
 - v0.9.5: Copy queue is the last button of the queue section. Full control can force War or Chain mode in Settings (Auto / War / Chain).
 - v0.9.4: phone layout, drag handle, reorder animation.

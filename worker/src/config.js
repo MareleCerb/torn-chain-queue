@@ -3,10 +3,10 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-11.2",
+  version: "2026-12-12.1",
 
   // Newest member script. "Check for updates" in Settings compares with this. Bump it with every script release.
-  latestScript: "0.9.6",
+  latestScript: "0.9.7",
 
   // Oldest member script allowed. Scripts before 0.9.2 kept working in a background tab, which Torn does not allow.
   minScript: "0.9.2",
@@ -76,7 +76,6 @@ export const CONFIG = {
     beepRepeatSeconds: 10, // from 1:10 until the hit (or 0:30), the slot owner hears a beep this often
     chainResetSeconds: 300, // a hit resets the timer to about 5:00 (to confirm in game)
     graceMs: 10000, // un-call grace: card keeps its spot this long with an empty target, then leaves
-    claimCheckMs: 30000, // a new call waits this long for its target's status before the hospital check gives up
     hospResendSeconds: 30, // scripts resend a hospital countdown that moved this much (revive, re-hosp)
     hitWaitMs: 6000, // after the chain count goes up, wait this long to learn who hit
     hitMatchMs: 15000, // a kill feed hit (no chain number) matches a chain hit this close in time

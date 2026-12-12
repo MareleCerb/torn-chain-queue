@@ -86,8 +86,9 @@ describe("war ends", () => {
     expect(s.mode).toBe("chain");
     const v = view(s, WATCHER, T0 + OFF_MS, CONFIG);
     const cards = v.slots.filter((c) => c.owner);
-    // Order as shown before: Kiwi waited behind Watch (hospital check), Hashul sat on bonus #250.
-    expect(cards.map((c) => c.owner)).toEqual(["Watch", "KiwiGuy26", "Hashul"]);
+    // The chain timer ran out before the war ended: no hospital wait, first come first served.
+    // Hashul sat on bonus #250.
+    expect(cards.map((c) => c.owner)).toEqual(["KiwiGuy26", "Watch", "Hashul"]);
     expect(cards.map((c) => c.n)).toEqual([248, 249, 250]);
     expect(cards.every((c) => c.target === "outside")).toBe(true);
     expect(cards.some((c) => c.flags.includes("targetBusy"))).toBe(false);

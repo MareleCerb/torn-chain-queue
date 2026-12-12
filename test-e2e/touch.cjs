@@ -1,7 +1,8 @@
 // Section 19 of run.cjs (v0.9.4): phone layout, drag handle, no hover labels, reorder animation, redraw bug.
 // Faction 99000: Thumb (Leader) and Finger (Member), on the saved player list page (5 CAT calls).
 module.exports = async ({ browser, newPage, waitText, api, check, out, FIX }) => {
-  const html = FIX("war-rank.html");
+  // v0.9.7: no enemy in hospital here, so no card waits for its target: this section checks the phone layout and buttons.
+  const html = FIX("war-rank.html").replace(/status left hospital/g, "status left okay");
   const PHONE = { viewport: { width: 360, height: 740 }, hasTouch: true };
   const ids = (p) => p.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-card[data-id]")].map((e) => e.dataset.id));
   const until = async (p, fn, arg, ms = 6000) => {
@@ -263,7 +264,8 @@ module.exports = async ({ browser, newPage, waitText, api, check, out, FIX }) =>
   await waitText(typing, /Connected as Thumb/);
   await typing.waitForTimeout(600);
   q = await ids(ph);
-  await typing.locator("#chain-queue .cq-admin input").click();
+  await typing.locator("#chain-queue .cq-add-open").click();
+  await typing.locator("#chain-queue .cq-add-input").click();
   await typing.keyboard.type("Hash");
   await move(q[0], 2);
   await typing.waitForTimeout(1200);

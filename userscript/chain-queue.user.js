@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.6
+// @version      0.9.7
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -35,7 +35,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.9.6";
+  const VERSION = "0.9.7";
   const TAG = "[ChainQueue]";
 
   // One copy per page. Two copies would fight over the panel's spot forever and freeze the page.
@@ -1167,8 +1167,17 @@
 #chain-queue .cq-plus{cursor:pointer;justify-content:center}
 #chain-queue .cq-plus:hover{border-color:var(--cq-gold) !important;color:var(--cq-gold-text) !important}
 #chain-queue .cq-full{justify-content:center;font-size:11px}
-#chain-queue .cq-admin{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
-#chain-queue .cq-admin button{margin:0}
+#chain-queue .cq-addhost{flex:1 1 100%;padding:2px 0 4px}
+#chain-queue .cq-addname{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#chain-queue .cq-addname button{margin:0}
+#chain-queue .cq-addname input{flex:1 1 160px;min-width:0;margin:0}
+#chain-queue .cq-add-row{display:flex;gap:6px}
+#chain-queue .cq-add-row button{font-size:11px;padding:2px 10px}
+#chain-queue .cq-plus-row{display:flex;gap:6px;flex-wrap:wrap}
+#chain-queue .cq-plus-row>.cq-plus{flex:3 1 200px}
+#chain-queue .cq-outneed{flex:1 1 140px;cursor:pointer;justify-content:center}
+#chain-queue .cq-outneed:hover{border-color:var(--cq-gold) !important;color:var(--cq-gold-text) !important}
+#chain-queue .cq-clear-opt .cq-clear{margin-top:6px}
 #chain-queue .cq-flash{color:var(--cq-gold-text);font-size:11px;margin-top:6px}
 #chain-queue .cq-headr button.cq-sound{margin:0;padding:0 6px;font-size:12px;line-height:18px}
 #chain-queue .cq-hint{color:var(--cq-gold-text);font-size:10px;cursor:pointer}
@@ -1220,19 +1229,22 @@
 #chain-queue.cq-touch input[type=range]::-webkit-slider-thumb{width:26px;height:26px;margin-top:-12px}
 #chain-queue.cq-touch input[type=range]::-moz-range-thumb{width:26px;height:26px}
 #chain-queue.cq-touch td{overflow-wrap:anywhere}
-#chain-queue.cq-touch .cq-copy button,#chain-queue.cq-touch .cq-admin button{width:100%}
-#chain-queue.cq-touch .cq-admin{flex-direction:column;align-items:stretch;gap:8px}
-#chain-queue.cq-touch .cq-admin .cq-clear{margin-top:16px}
+#chain-queue.cq-touch .cq-copy button,#chain-queue.cq-touch .cq-add-open,#chain-queue.cq-touch .cq-clear{width:100%}
+#chain-queue.cq-touch .cq-plus{flex-wrap:wrap}
+#chain-queue.cq-touch .cq-tcard>.cq-addhost{padding:0 8px 8px}
+#chain-queue.cq-touch .cq-addname input{flex-basis:100%}
+#chain-queue.cq-touch .cq-add-row{flex:1 1 100%}
+#chain-queue.cq-touch .cq-add-row button{flex:1 1 0;font-size:14px}
 #chain-queue.cq-touch .cq-card{min-height:44px;gap:0;flex-wrap:nowrap}
 #chain-queue.cq-touch .cq-tcard{flex-direction:column;align-items:stretch;justify-content:center;padding:0;border-width:1px !important}
 #chain-queue.cq-touch .cq-opens{cursor:pointer}
-#chain-queue .cq-line{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 8px;-webkit-user-select:none;user-select:none}
+#chain-queue .cq-line{display:flex !important;width:100% !important;align-items:center;gap:6px;min-height:44px;padding:0 8px;-webkit-user-select:none;user-select:none}
 #chain-queue .cq-handle,#chain-queue .cq-nohandle{flex:0 0 44px;margin:0 -8px 0 -8px}
 #chain-queue .cq-handle{height:44px;display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--cq-muted);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #chain-queue .cq-line .cq-num{min-width:0}
-#chain-queue .cq-line .cq-who{flex:1 1 0}
+#chain-queue .cq-line>.cq-who{flex:1 1 auto !important;min-width:0 !important;width:auto !important;max-width:none !important}
 #chain-queue .cq-names{display:flex;flex-wrap:wrap;align-items:center;column-gap:4px;line-height:1.35}
-#chain-queue .cq-names>span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chain-queue .cq-names>span{max-width:100% !important;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #chain-queue .cq-names .cq-tgt a{padding:6px 0}
 #chain-queue .cq-tchev{flex:0 0 12px;text-align:center;color:var(--cq-chev);transition:transform .15s}
 #chain-queue .cq-opened .cq-tchev{transform:rotate(180deg)}
@@ -1373,7 +1385,6 @@
     cardsEl: null,
     copyEl: null,
     settingsEl: null,
-    adminBarEl: null,
     openCard: null, // phones: id of the card whose buttons are open
     drag: null, // phones: the drag in progress
     order: null, // card ids as last drawn
@@ -1726,8 +1737,6 @@
         if (st.health && st.health.length) out.push(this.healthWarning(st.health));
         out.push(this.chainBar(st));
         out.push(this.cards(st, you, admin));
-        if (admin) out.push(this.adminBar());
-        else this.adminBarEl = null;
         // Copy queue is the last button of the queue section (v0.9.5).
         out.push(this.copyBar(st));
       }
@@ -1806,10 +1815,17 @@
       const touch = touchMode();
       const canOpen = (c) => !!c.id && (admin || (!!c.owner && c.owner === you.name));
       if (this.openCard && !st.slots.some((c) => c.id === this.openCard && canOpen(c))) this.openCard = null;
+      // Full control and Chain watchers: "Add player to queue by name" sits in the first open slot,
+      // or in the + Take a spot card when no slot is open (v0.9.7).
+      const host = admin ? st.slots.findIndex((c) => !c.id || c.outsideCard) : -1;
+      const kept = this.keptAddHost();
+      const keep = kept && kept.plus === host < 0 ? kept.el : null;
       st.slots.forEach((card, i) => {
+        if (i === host && keep) return list.push(keep);
         const el = touch
           ? this.touchCard(card, i, you, admin, regular, eta, st.mode === "chain")
           : this.card(card, i, you, admin, regular, eta, st.mode === "chain");
+        if (i === host) el.append(h("div", { class: "cq-addhost" }, this.addWidget()));
         list.push(this.holdDropdown(el));
       });
       if (st.full) {
@@ -1822,13 +1838,29 @@
         );
       }
       // + slot: always there, nobody is ever blocked. Outside a war every hit is a plain hit.
-      list.push(
-        h(
+      // Full control and Chain watchers also get "Outside hit needed" next to it (v0.9.7).
+      if (host < 0 && admin && keep) list.push(keep);
+      else {
+        const plus = h(
           "div",
           { class: "cq-card cq-plus", style: styleCss(["plus"]), onclick: () => act({ type: "join" }) },
-          st.mode === "chain" ? "+ Take a spot" : "+ Take a spot (Outside target)"
-        )
-      );
+          h("div", { class: "cq-plus-label" }, st.mode === "chain" ? "+ Take a spot" : "+ Take a spot (Outside target)")
+        );
+        if (admin && host < 0) plus.append(h("div", { class: "cq-addhost" }, this.addWidget()));
+        const outside = admin
+          ? h(
+              "div",
+              {
+                class: "cq-card cq-outneed",
+                style: styleCss(["plus"]),
+                onclick: () => act({ type: "admin", action: "outsideNeeded" }),
+              },
+              // Chain mode has no "Outside" wording (every hit is a plain hit).
+              st.mode === "chain" ? "Hit needed" : "Outside hit needed"
+            )
+          : null;
+        list.push(outside ? h("div", { class: "cq-plus-row" }, plus, outside) : plus);
+      }
       if (!this.cardsEl) this.cardsEl = h("div", { class: "cq-cards" });
       place(this.cardsEl, list);
       return this.cardsEl;
@@ -1866,7 +1898,7 @@
         const ri = regular.findIndex((c) => c.id === card.id);
         if (admin) {
           // Chain mode: every target is Outside, so there is nothing to pick.
-          if (!chainMode) acts.append(this.targetPicker(card));
+          if (!chainMode && !card.outsideCard) acts.append(this.targetPicker(card));
           if (ri > 0) acts.append(h("button", { title: "Move up", onclick: () => moveCard(card.id, -1) }, "▲"));
           if (ri >= 0 && ri < regular.length - 1) acts.append(h("button", { title: "Move down", onclick: () => moveCard(card.id, 1) }, "▼"));
         } else if (mine && !chainMode && card.target !== "outside") {
@@ -1910,7 +1942,7 @@
       const needed = chainMode ? "Hit needed" : "Outside hit needed";
       const main = [];
       const badges = [];
-      if (!card.id) {
+      if (!card.id || card.outsideCard) {
         main.push(f.has("outsideNeeded") ? h("b", {}, needed + ": anyone can take it") : document.createTextNode("Open slot"));
       } else {
         main.push(h("span", { class: mine ? "cq-owner cq-mine" : "cq-owner" }, card.owner + (mine ? " (you)" : "")));
@@ -1955,7 +1987,7 @@
       const { main, badges } = this.cardText(card, f, mine, chainMode);
       const line = h("div", { class: "cq-line" });
       if (admin) line.append(ri >= 0 ? this.handle(card.id) : h("span", { class: "cq-nohandle" }));
-      line.append(h("div", { class: "cq-num" }, "#" + card.n), h("div", { class: card.id ? "cq-who cq-names" : "cq-who" }, main));
+      line.append(h("div", { class: "cq-num" }, "#" + card.n), h("div", { class: card.id && !card.outsideCard ? "cq-who cq-names" : "cq-who" }, main));
       if (timer != null) line.append(h("span", { class: "cq-eta", "data-k": i }, "~" + fmt(etaFor(i, timer))));
       line.append(h("span", { class: "cq-tchev" }, opens ? "▾" : ""));
       el.append(line);
@@ -1979,7 +2011,7 @@
       const more = h("div", { class: "cq-more" });
       const row = h("div", { class: "cq-tbtns" });
       if (admin) {
-        if (!chainMode) more.append(this.targetPicker(card));
+        if (!chainMode && !card.outsideCard) more.append(this.targetPicker(card));
         row.append(
           btn("▲", "Move up", ri > 0, () => moveCard(card.id, -1)),
           btn("▼", "Move down", ri >= 0 && ri < regular.length - 1, () => moveCard(card.id, 1)),
@@ -2187,35 +2219,71 @@
 
     // Leader and Chain watchers: add a player, clear the queue.
     // Built once: a live update must not wipe a name someone is typing.
-    adminBar() {
+    // "Add player to queue by name" (v0.9.7). The box stays hidden until the button is tapped.
+    // Built once: a redraw moves it to the right card and keeps what is typed.
+    addWidget() {
+      if (!this.addEl) {
+        const listId = "cq-member-list";
+        const input = h("input", { type: "text", class: "cq-add-input", placeholder: "Player name", list: listId });
+        const show = (open) => {
+          this.addOpen = open;
+          if (!open) input.value = "";
+          this.drawAdd();
+          if (open) input.focus();
+        };
+        const add = () => {
+          const owner = input.value.trim();
+          if (!owner) return input.focus();
+          act({ type: "admin", action: "add", owner });
+          input.blur();
+          show(false);
+        };
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") add();
+          if (e.key === "Escape") show(false);
+        });
+        this.addParts = {
+          list: h("datalist", { id: listId }),
+          open: h("button", { class: "cq-add-open", onclick: () => show(true) }, "Add player to queue by name"),
+          input,
+          row: h(
+            "div",
+            { class: "cq-add-row" },
+            h("button", { class: "cq-add-go", onclick: add }, "Add"),
+            h("button", { class: "cq-add-cancel", onclick: () => show(false) }, "Cancel")
+          ),
+        };
+        this.addEl = h("div", { class: "cq-addname" });
+        // Taps inside stay inside: they must not open the card or take a spot.
+        this.addEl.addEventListener("click", (e) => e.stopPropagation());
+        this.namesKey = null;
+      }
       const known = new Set(store.get("members", []));
       const st = lastState || {};
       if (st.settings) for (const n of st.settings.names) known.add(n);
       const options = [...known].sort();
-      if (!this.adminBarEl) {
-        const listId = "cq-member-list";
-        const input = h("input", { type: "text", placeholder: "Player name", list: listId, size: "14" });
-        const add = () => {
-          const owner = input.value.trim();
-          if (!owner) return;
-          input.value = "";
-          input.blur();
-          act({ type: "admin", action: "add", owner });
-        };
-        input.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") add();
-        });
-        const clear = twoTap("Clear queue", "Clear all cards?", () => act({ type: "admin", action: "clear" }));
-        clear.classList.add("cq-clear");
-        this.adminBarEl = h("div", { class: "cq-admin" }, h("datalist", { id: listId }), input, h("button", { onclick: add }, "Add to queue"), clear);
-        this.namesKey = null;
-      }
       const key = options.join();
       if (key !== this.namesKey) {
         this.namesKey = key;
-        this.adminBarEl.querySelector("datalist").replaceChildren(...options.map((n) => h("option", { value: n })));
+        this.addParts.list.replaceChildren(...options.map((n) => h("option", { value: n })));
       }
-      return this.adminBarEl;
+      this.drawAdd();
+      return this.addEl;
+    },
+    drawAdd() {
+      const p = this.addParts;
+      place(this.addEl, this.addOpen ? [p.list, p.input, p.row] : [p.list, p.open]);
+    },
+    // Someone is typing a name: keep the card that holds the box as it is (moving it would close
+    // the phone keyboard). The panel redraws when they are done.
+    keptAddHost() {
+      const a = document.activeElement;
+      if (!this.addEl || !a || !this.addEl.contains(a)) return null;
+      const old = this.addEl.closest(".cq-card");
+      if (!old || !this.cardsEl || !this.cardsEl.contains(old)) return null;
+      this.pendingRender = true;
+      const plus = old.classList.contains("cq-plus");
+      return { plus, el: plus && old.parentNode.classList.contains("cq-plus-row") ? old.parentNode : old };
     },
 
     // Settings for everyone. Full control also gets the admin part (powers, mode, server usage).
@@ -2330,7 +2398,19 @@
           names
         ),
         h("button", { class: "cq-main", onclick: save }, "Save"),
-        status
+        status,
+        // Moved here from under the queue (v0.9.7).
+        h(
+          "div",
+          { class: "cq-opt cq-clear-opt" },
+          h("span", { class: "cq-opt-name" }, "Clear queue"),
+          h("div", { class: "cq-muted" }, "Removes every card. Calls still up in CAT come back right away."),
+          (() => {
+            const b = twoTap("Clear queue", "Clear all cards?", () => act({ type: "admin", action: "clear" }));
+            b.classList.add("cq-clear");
+            return b;
+          })()
+        )
       );
     },
 

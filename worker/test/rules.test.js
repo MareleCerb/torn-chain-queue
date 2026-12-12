@@ -434,11 +434,11 @@ describe("steal: someone else hits", () => {
     expect(v.slots[0].flags).toContain("taken");
   });
 
-  it("the hitter keeps their own later spot", () => {
+  it("the hitter used their hit: their own card leaves (v0.9.7, kill feed)", () => {
     let s = queued();
     s = apply(s, { type: "hit", n: 218, hitter: "RoelerNL" }, T0 + 10000);
     s = apply(s, { type: "chain", count: 218, timer: 300 }, T0 + 10000);
-    expect(owners(s)).toEqual(["KiwiGuy26", "Hashul", "RoelerNL"]);
+    expect(owners(s)).toEqual(["KiwiGuy26", "Hashul"]);
   });
 
   it("taken by X clears on the next hit", () => {
@@ -448,7 +448,7 @@ describe("steal: someone else hits", () => {
     s = apply(s, { type: "hit", n: 219, hitter: "KiwiGuy26" }, T0 + 250000);
     s = apply(s, { type: "chain", count: 219, timer: 300 }, T0 + 250000);
     expect(s.slots.every((x) => x.takenBy == null)).toBe(true);
-    expect(owners(s)).toEqual(["Hashul", "RoelerNL"]);
+    expect(owners(s)).toEqual(["Hashul"]);
   });
 });
 
@@ -500,7 +500,7 @@ describe("lost fight", () => {
 });
 
 describe("target not available: warning tag, no switch", () => {
-  it("a target that goes to hospital later keeps the card, its place and its target", () => {
+  it("v0.9.7: a target that goes to hospital later: the card waits for its spot, keeps its target", () => {
     let s = liveRoom();
     s = apply(s, {
       type: "calls",
@@ -509,12 +509,12 @@ describe("target not available: warning tag, no switch", () => {
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Okay" }, { id: 4299724, status: "Okay" }] });
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn: 900 }] });
     s = apply(s, { type: "join" }, T0, ROELER);
-    expect(owners(s)).toEqual(["KiwiGuy26", "Hashul", "RoelerNL"]);
+    expect(owners(s)).toEqual(["Hashul", "RoelerNL", "KiwiGuy26"]);
     const v = view(s, null, T0, CONFIG);
-    expect(v.slots[0]).toMatchObject({ target: { id: 4436707, name: "OynxVale" }, targetStatus: "Hospital", targetOutIn: 900 });
-    expect(v.slots[0].flags).toContain("targetBusy");
-    expect(v.slots[0].flags).not.toContain("autoSwitched");
-    expect(v.slots[1].flags).not.toContain("targetBusy");
+    const kiwi = v.slots.find((c) => c.owner === "KiwiGuy26");
+    expect(kiwi).toMatchObject({ target: { id: 4436707, name: "OynxVale" }, targetStatus: "Hospital", targetOutIn: 900, hospWait: true });
+    expect(kiwi.flags).toContain("targetBusy");
+    expect(v.slots[0].flags).not.toContain("targetBusy");
   });
 
   it("a target abroad, traveling or in jail keeps the target with a tag", () => {
@@ -550,14 +550,17 @@ describe("target not available: warning tag, no switch", () => {
 });
 
 // liveRoom: timer 3:00, so card i gets its turn in 120 + 240 * i seconds.
-describe("hospital claim: the card moves back until the target is out", () => {
+// v0.9.7: a card on a hospital target sits at the first place whose turn comes after the target is out.
+// Ready cards fill the places in front of it; open slots fill the rest.
+describe("hospital order: the card waits at its spot, open slots in front", () => {
   function hospClaim(outIn) {
     let s = liveRoom();
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn }] });
     return apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
   }
+  const shape = (s, now = T0) => view(s, null, now, CONFIG).slots.map((c) => c.owner || "-");
 
-  it("target out before the turn: the card stays where it joined", () => {
+  it("target out before the turn: the card keeps its place", () => {
     let s = liveRoom();
     s = apply(s, { type: "join" }, T0, ROELER);
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn: 200 }] });
@@ -566,20 +569,45 @@ describe("hospital claim: the card moves back until the target is out", () => {
     expect(owners(s)).toEqual(["RoelerNL", "KiwiGuy26", "Hashul"]);
   });
 
-  it("still in hospital at the turn: later players go first, until the turn fits", () => {
-    let s = hospClaim(900);
-    expect(owners(s)).toEqual(["KiwiGuy26"]); // nobody behind: stays last
-    expect(view(s, null, T0, CONFIG).slots[0]).toMatchObject({ hospWait: true, targetOutIn: 900 });
+  it("still in hospital at the turn: open slots in front, ready players fill them", () => {
+    let s = hospClaim(900); // out in 900 s: turn 4 (120 + 4 * 240 = 1080)
+    expect(shape(s).slice(0, 5)).toEqual(["-", "-", "-", "-", "KiwiGuy26"]);
+    const v = view(s, null, T0, CONFIG);
+    expect(v.queued).toBe(1);
+    expect(v.slots[0].flags).toContain("outsideNeeded");
+    expect(v.slots[4]).toMatchObject({ owner: "KiwiGuy26", hospWait: true, targetOutIn: 900, eta: 1080 });
     s = apply(s, { type: "join" }, T0, ROELER);
-    expect(owners(s)).toEqual(["RoelerNL", "KiwiGuy26"]);
+    expect(shape(s).slice(0, 5)).toEqual(["RoelerNL", "-", "-", "-", "KiwiGuy26"]);
     s = apply(s, { type: "join" }, T0, HASHUL);
     s = apply(s, { type: "join" }, T0, WATCHER);
-    expect(owners(s)).toEqual(["RoelerNL", "Hashul", "Watch", "KiwiGuy26"]); // turn in 840 s, still < 900: last
     s = apply(s, { type: "join" }, T0, BOSS);
-    // Turn in 1080 s >= 900: KiwiGuy stops moving back.
     expect(owners(s)).toEqual(["RoelerNL", "Hashul", "Watch", "Boss", "KiwiGuy26"]);
     s = apply(s, { type: "join" }, T0, ROELER);
     expect(owners(s)).toEqual(["RoelerNL", "Hashul", "Watch", "Boss", "KiwiGuy26", "RoelerNL"]);
+  });
+
+  it("cards on hospital targets are ordered by when the target gets out", () => {
+    let s = liveRoom();
+    s = apply(s, {
+      type: "targets",
+      targets: [{ id: 4436707, status: "Hospital", outIn: 2000 }, { id: 4299724, status: "Hospital", outIn: 1000 }],
+    });
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c2", "Hashul", 4299724, "Sk8trix")] });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["RoelerNL", "Hashul", "KiwiGuy26"]);
+  });
+
+  it("two cards with the same hospital time keep first come, first served", () => {
+    let s = liveRoom();
+    s = apply(s, {
+      type: "targets",
+      targets: [{ id: 4436707, status: "Hospital", outIn: 2000 }, { id: 4299724, status: "Hospital", outIn: 2000 }],
+    });
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c2", "Hashul", 4299724, "Sk8trix")] });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    expect(owners(s)).toEqual(["RoelerNL", "KiwiGuy26", "Hashul"]);
   });
 
   it("works when the call comes before the hospital time is known", () => {
@@ -591,22 +619,22 @@ describe("hospital claim: the card moves back until the target is out", () => {
     expect(owners(s)).toEqual(["RoelerNL", "Hashul", "KiwiGuy26"]);
   });
 
-  it("target out of hospital: the card stops moving back", () => {
+  it("target out of hospital: the card stops waiting", () => {
     let s = hospClaim(900);
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Okay" }] });
     s = apply(s, { type: "join" }, T0, ROELER);
-    expect(owners(s)).toEqual(["KiwiGuy26", "RoelerNL"]);
+    expect(shape(s).slice(0, 2)).toEqual(["KiwiGuy26", "RoelerNL"]);
   });
 
-  it("a card moved by hand stays where it was put", () => {
+  it("a card moved by hand stays where it was put and moves up with the queue", () => {
     let s = hospClaim(900);
     s = apply(s, { type: "join" }, T0, ROELER);
     s = apply(s, { type: "admin", action: "reorder", slotId: s.slots.find((x) => x.owner === "KiwiGuy26").id, toIndex: 0 }, T0, BOSS);
     s = apply(s, { type: "join" }, T0, HASHUL);
-    expect(owners(s)).toEqual(["KiwiGuy26", "RoelerNL", "Hashul"]);
+    expect(shape(s).slice(0, 3)).toEqual(["KiwiGuy26", "RoelerNL", "Hashul"]);
   });
 
-  it("hospital with no countdown on the page: tag, no move", () => {
+  it("hospital with no countdown on the page: tag, no wait", () => {
     let s = liveRoom();
     s = apply(s, { type: "targets", targets: [{ id: 4436707, status: "Hospital" }] });
     s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
@@ -615,16 +643,119 @@ describe("hospital claim: the card moves back until the target is out", () => {
     expect(view(s, null, T0, CONFIG).slots[0].flags).toContain("targetBusy");
   });
 
-  it("two hospital claims keep their own order behind the ready players", () => {
-    let s = liveRoom();
-    s = apply(s, {
-      type: "targets",
-      targets: [{ id: 4436707, status: "Hospital", outIn: 2000 }, { id: 4299724, status: "Hospital", outIn: 2000 }],
-    });
+  it("no chain running: no open slots, first come first served", () => {
+    let s = apply(warRoom(), { type: "targets", targets: [{ id: 4436707, status: "Hospital", outIn: 900 }] });
     s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
-    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c2", "Hashul", 4299724, "Sk8trix")] });
     s = apply(s, { type: "join" }, T0, ROELER);
-    expect(owners(s)).toEqual(["RoelerNL", "KiwiGuy26", "Hashul"]);
+    expect(shape(s).slice(0, 2)).toEqual(["KiwiGuy26", "RoelerNL"]);
+  });
+
+  it("a hit on an open slot does not use the waiting card", () => {
+    let s = hospClaim(900);
+    s = apply(s, { type: "hit", n: 218, hitter: "Sk8trix" }, T0 + 10000);
+    s = apply(s, { type: "chain", count: 218, timer: 300 }, T0 + 10000);
+    s = apply(s, { type: "tick" }, T0 + 40000);
+    expect(owners(s)).toEqual(["KiwiGuy26"]);
+  });
+});
+
+describe("v0.9.7: every CAT call has a card", () => {
+  it("a call card removed with the call still up comes back at the back", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    const kiwi = s.slots.find((x) => x.owner === "KiwiGuy26").id;
+    s = apply(s, { type: "admin", action: "remove", slotId: kiwi }, T0, BOSS);
+    expect(owners(s)).toEqual(["RoelerNL", "KiwiGuy26"]);
+  });
+
+  it("after Clear queue, the calls on the page come back", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c2", "Hashul", 4299724, "Sk8trix")] });
+    s = apply(s, { type: "admin", action: "clear" }, T0, BOSS);
+    expect(owners(s)).toEqual([]);
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c2", "Hashul", 4299724, "Sk8trix")] });
+    expect(owners(s)).toEqual(["KiwiGuy26", "Hashul"]);
+  });
+
+  it("a card that left with a hit stays gone until CAT shows a new call, then goes to the back", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale")] });
+    s = apply(s, { type: "join" }, T0, ROELER);
+    s = apply(s, { type: "hit", n: 218, hitter: "KiwiGuy26", target: "OynxVale" }, T0 + 10000);
+    s = apply(s, { type: "chain", count: 218, timer: 300 }, T0 + 10000);
+    expect(owners(s)).toEqual(["RoelerNL"]);
+    // CAT has not dropped the old call yet: still no card.
+    s = apply(s, { type: "calls", calls: [call("c1", "KiwiGuy26", 4436707, "OynxVale"), call("c9", "Hashul", 4299724, "Sk8trix")] }, T0 + 11000);
+    expect(owners(s)).toEqual(["RoelerNL", "Hashul"]);
+    // New call: a new card at the back.
+    s = apply(s, { type: "calls", calls: [call("c9", "Hashul", 4299724, "Sk8trix"), call("c2", "KiwiGuy26", 4436707, "OynxVale")] }, T0 + 12000);
+    expect(owners(s)).toEqual(["RoelerNL", "Hashul", "KiwiGuy26"]);
+    expect(s.usedCalls).toEqual([]);
+  });
+
+  it("calls only make cards during a war", () => {
+    let s = apply(initialState(), { type: "chain", count: 40, timer: 200 });
+    s.calls = { c1: { caller: "KiwiGuy26", targetId: 4436707, targetName: "OynxVale" } };
+    s = apply(s, { type: "tick" });
+    expect(s.slots).toEqual([]);
+  });
+});
+
+describe("v0.9.7: kill feed hits remove the hitter's card", () => {
+  it("the hitter's card on another target stays", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "join" }, T0, KIWI);
+    s = apply(s, { type: "calls", calls: [call("c1", "RoelerNL", 4436707, "OynxVale")] });
+    s = apply(s, { type: "hit", n: 218, hitter: "RoelerNL", target: "Sk8trix" }, T0 + 10000);
+    s = apply(s, { type: "chain", count: 218, timer: 300 }, T0 + 10000);
+    expect(owners(s)).toEqual(["KiwiGuy26", "RoelerNL"]);
+  });
+
+  it("the hitter's card on the target they hit leaves", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "join" }, T0, KIWI);
+    s = apply(s, { type: "calls", calls: [call("c1", "RoelerNL", 4436707, "OynxVale")] });
+    s = apply(s, { type: "hit", n: 218, hitter: "RoelerNL", target: "OynxVale" }, T0 + 10000);
+    s = apply(s, { type: "chain", count: 218, timer: 300 }, T0 + 10000);
+    expect(owners(s)).toEqual(["KiwiGuy26"]);
+    expect(s.usedCalls).toEqual(["c1"]);
+  });
+});
+
+describe("v0.9.7: Outside hit needed card", () => {
+  it("Full control or a Chain watcher puts it at #1, in front of everyone", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "join" }, T0, KIWI);
+    s = apply(s, { type: "admin", action: "outsideNeeded" }, T0, WATCHER);
+    const v = view(s, null, T0, CONFIG);
+    expect(v.slots[0]).toMatchObject({ owner: null, outsideCard: true });
+    expect(v.slots[0].id).toBeTruthy();
+    expect(v.slots[0].flags).toContain("outsideNeeded");
+    expect(v.slots[1].owner).toBe("KiwiGuy26");
+    expect(v.queued).toBe(2);
+  });
+
+  it("members cannot add it", () => {
+    const r = run(liveRoom(), { type: "admin", action: "outsideNeeded" }, T0, KIWI);
+    expect(r.error).toBe("forbidden");
+  });
+
+  it("any hit takes it", () => {
+    let s = liveRoom();
+    s = apply(s, { type: "join" }, T0, KIWI);
+    s = apply(s, { type: "admin", action: "outsideNeeded" }, T0, BOSS);
+    s = apply(s, { type: "hit", n: 218, hitter: "Sk8trix" }, T0 + 10000);
+    s = apply(s, { type: "chain", count: 218, timer: 300 }, T0 + 10000);
+    const v = view(s, null, T0 + 10000, CONFIG);
+    expect(v.slots[0].owner).toBe("KiwiGuy26");
+    expect(v.slots.some((c) => c.outsideCard)).toBe(false);
+  });
+
+  it("can be removed like any card", () => {
+    let s = apply(liveRoom(), { type: "admin", action: "outsideNeeded" }, T0, BOSS);
+    s = apply(s, { type: "admin", action: "remove", slotId: s.slots[0].id }, T0, BOSS);
+    expect(s.slots).toEqual([]);
   });
 });
 

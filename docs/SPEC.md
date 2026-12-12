@@ -20,7 +20,7 @@ Full build plan doc (Claude Doc): https://claude.ai/artifact/T1nDu9ZKp7ymzzu7uHU
 
 | Action | Result |
 | --- | --- |
-| Member clicks Call in CAT | Added at the end with that target. Target in hospital: hospital check (below) |
+| Member clicks Call in CAT | Added at the end with that target. Target in hospital: hospital order (below) |
 | Anyone clicks the + slot | Added at the end with Outside selected. Members already queued can hold several spots |
 | Member un-calls in CAT | Card stays with an empty target for 10 seconds. New call within 10 s keeps the spot, otherwise removed |
 | Member clicks Outside on their own card | That card's target switches to Outside |
@@ -28,7 +28,9 @@ Full build plan doc (Claude Doc): https://claude.ai/artifact/T1nDu9ZKp7ymzzu7uHU
 
 CAT allows only one active call per member, so Call gives at most one spot. Extra spots come from +.
 
-Hospital check (claims only): a member who calls a target in hospital joins at the end like everyone. Each turn is about 4 min (turn of card i = time until the timer reaches 1:00, plus 4 min per card before it). If the target is still in hospital when that turn comes, the next ready player who joins goes ahead of the card, again and again, until its turn comes after the target is out. Not enough players behind it: the card stays last. The card shows "hospitalized, out in 12:30". A card moved by hand (arrows, drag) stays where it was put. Waiting cards keep their own order.
+Every CAT call has a card (v0.9.7). A call whose card is gone (removed with ✕, Clear queue, or lost by a bug) gets a new card at the back on the next update. One exception: CAT cancels a call when its target is hit, so a card that left with a hit gets no new card from that same call. It comes back only with a new call, at the back.
+
+Hospital order (v0.9.7, replaces the hospital check): a card whose target is in hospital waits for its spot, the first place whose turn comes after the target is out. Each turn is about 4 min (turn of card i = time until the timer reaches 1:00, plus 4 min per card before it). Ready cards fill the places in front of it, first come, first served. Not enough ready cards: open slots sit in front of it (the first one says "Outside hit needed: anyone can take it"). So cards on hospital targets end up ordered by when their target gets out. This holds for any card on a hospital target, also a target that goes to hospital after the call. A card moved by hand (arrows, drag) stays where it was put and moves up with the queue. No chain running: no waiting, first come, first served. The card shows "hospitalized, out in 12:30".
 
 ## Modes (v0.8.0, war signal v0.9.0)
 
@@ -48,14 +50,14 @@ Hospital check (claims only): a member who calls a target in hospital joins at t
 | Panel on | Faction page, player list view, chain view | Same |
 | Join | CAT Call + Take a spot | Take a spot |
 | Targets | Enemies or Outside | Always Outside (no target picker) |
-| Hospital check, enemy tags | Yes | No |
+| Hospital order, enemy tags | Yes | No |
 | Bonus cards | CAT [claim] pins the number to the claimer | The card on a bonus number (`bonusHits`: 10, 25, 50, 100, 250, 500, 1000...) gets the bonus style. No claim, no pin |
 | Hit detection | Chain count + CAT kill feed + Recent attacks | Chain count + Recent attacks |
 | Alerts, roles, Settings | Same | Same |
 
 ## Copy queue (v0.8.0)
 
-- Button under the cards, for everyone. Last button of the queue section, under "Add to queue" and "Clear queue" (v0.9.5).
+- Button under the cards, for everyone. Last button of the queue section (v0.9.5).
 - Copies one line: every queued card in order, name and chain number: `Hashul (#413), Sk8trix (#414), KiwiGuy26 (#415)`.
 - The member pastes and sends it in faction chat by hand. Chain Queue never writes in the chat and never sends anything there.
 - If the device refuses to copy (some Torn PDA versions), the line shows selected in a box to copy by hand.
@@ -101,14 +103,16 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Event | Reaction |
 | --- | --- |
 | Slot owner hits | Slot done, queue moves up |
-| Someone else hits (steal or no look) | Slot done. Owner stays first. Hitter keeps their own later spots. Card shows "taken by X" |
+| Someone else hits (steal or no look) | Slot done. Owner stays first. Card shows "taken by X". The hitter used their hit: their own card on that target leaves (v0.9.7, kill feed). Their cards on other targets stay |
 | Owner loses the fight (Recent attacks row with `--` and negative respect, to confirm) | Card shows "Lost vs target" |
 | Owner misses a turn (someone else hits after the timer passed 1:00) | No skip. Stays first, keeps flickering |
 | Owner misses 2 turns | Card fades, AFK tag. Chain watchers see a remove hint |
-| Called target goes to hospital or travels later | Card keeps its place and its target, with a warning tag ("hospitalized, out in 12:30", "target abroad", "target traveling", "target in jail") |
-| Member calls a target in hospital | Hospital check (see Joining and leaving) |
+| Called target goes to hospital later | Card keeps its target and waits for its spot (hospital order, v0.9.7), tag "hospitalized, out in 12:30" |
+| Called target travels or goes to jail later | Card keeps its place and its target, with a warning tag ("target abroad", "target traveling", "target in jail") |
+| Member calls a target in hospital | Hospital order (see Joining and leaving) |
 | Member calls a target abroad, traveling or in jail | Card keeps the target, with a warning tag. A Chain watcher can change it |
 | Next slot has nobody ready | "Outside hit needed" card that anyone can take ("Hit needed" outside a war) |
+| Full control or a Chain watcher taps "Outside hit needed" (v0.9.7) | An "Outside hit needed: anyone can take it" card goes to #1, in front of everyone. The next hit, by anyone, takes it. It can be removed like any card ("Hit needed" outside a war) |
 
 ## Panel display
 
@@ -124,7 +128,10 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 - Bonus claimer: only one plain player name counts. CAT's words ("Wait" and the like) are not names (v0.9.0 fix of "claimed by Wait").
 - Each card: chain number, owner (yours in gold, "(you)"), target (profile link) or Outside, badges, time estimate.
 - Members: on their own cards, "Outside" (when on an enemy) and remove. Nothing on other cards.
-- Leader, Full control and Chain watchers: on every card, a target dropdown (Outside + enemies, unavailable ones marked), up/down arrows, remove. Drag and drop on desktop. "Add to queue" by player name, "Clear queue".
+- Leader, Full control and Chain watchers: on every card, a target dropdown (Outside + enemies, unavailable ones marked), up/down arrows, remove. Drag and drop on desktop.
+- Add by name (v0.9.7): the button "Add player to queue by name" sits in the first open slot (the "Outside hit needed" one too), or in the + Take a spot card when no slot is open. The name box stays hidden until the button is pressed, then shows with two small buttons, "Add" and "Cancel".
+- Next to + Take a spot (v0.9.7): "Outside hit needed" ("Hit needed" outside a war), for Full control and Chain watchers.
+- Clear queue (v0.9.7): in admin Settings (Full control only), no longer under the queue.
 - Remove and Clear need a second tap within 3 s (no browser pop-ups).
 - Redraw (v0.9.4): text boxes, sliders and an open dropdown stay in place while the rest is redrawn around them. Only a drag holds the panel back; it redraws right after.
 
@@ -156,8 +163,12 @@ A hit seems to reset the timer to about 5:00 (to confirm in game), so a slot las
 | Auto-switch | Replaced 2026-12-05 evening: see "Target busy" below |
 | Delete after the war | Queue and hits wiped after 12 h with no reports, or when a leader/watcher clears it |
 | Un-call (replaces 5 s) | 10 s to call a new target, then the card is dropped |
-| Hospital claim | Card goes last. Still in hospital at that turn: later ready players go ahead of it until the turn fits. Queue too short: stays last, tag with time left |
-| Target busy (replaces auto-switch) | No switch to Outside anymore, no SWITCHED tag. Card keeps its target and place with a warning tag (hospital with time left, abroad, traveling, jail) |
+| Hospital claim | Replaced 2026-12-12 by the hospital order (v0.9.7): the card waits at its spot, open slots in front of it when the queue is short |
+| Target busy (replaces auto-switch) | No switch to Outside anymore, no SWITCHED tag. Card keeps its target, with a warning tag (hospital with time left, abroad, traveling, jail). Hospital with a countdown: hospital order (2026-12-12) |
+| CAT sync (2026-12-12) | Every call visible in CAT has a card. A card that left with a hit comes back only with a new call, at the back (CAT cancels a call when its target is hit) |
+| Kill feed hits (2026-12-12) | A hit removes the hitter's own card on the target they hit |
+| Manual moves (2026-12-12) | A card put in place by hand stays there and moves up with the queue. The hospital order leaves it alone |
+| Outside hit needed button (2026-12-12) | Full control and Chain watchers: adds an "Outside hit needed" card at #1, in front of everyone |
 | Chain watchers | By name only. Position checkboxes removed |
 | Connection details | Hidden from players ("Connected as", "in queue", "Reading") |
 | Footer (2026-12-09, replaces) | Bottom of Settings: "Chain Queue Script vX.X [Check for updates]", then "built by Hashul [4514625] @ The Great Stag" |
@@ -386,4 +397,4 @@ Example state:
 }
 ```
 
-Cards carry `pinned: true` when they are a claimed bonus slot (fixed chain number, cannot be moved). Card flags: `bonus`, `targetBusy` (+ `targetStatus`, `targetOutIn` seconds), `taken` (+ `takenBy`), `lost` (+ `lostVs`), `afk`, `grace` (+ `graceMs`), `empty`, `outsideNeeded`. Cards carry `eta` (seconds) when fewer than 10 are queued, and `hospWait: true` while the hospital check holds them back. Roles: `leader` (Leader, Co-leader, Full control), `watcher`, `member`. The panel shows `leader` as "Full control".
+Cards carry `pinned: true` when they are a claimed bonus slot (fixed chain number, cannot be moved). Card flags: `bonus`, `targetBusy` (+ `targetStatus`, `targetOutIn` seconds), `taken` (+ `takenBy`), `lost` (+ `lostVs`), `afk`, `grace` (+ `graceMs`), `empty`, `outsideNeeded`. Cards carry `eta` (seconds) when fewer than 10 are queued, and `hospWait: true` while the hospital order holds them back. Open slots (no card) can sit in front of a waiting card. A card with `outsideCard: true` (no owner, flag `outsideNeeded`) is the "Outside hit needed" card added by Full control or a Chain watcher (v0.9.7). Admin action `outsideNeeded` adds it. Roles: `leader` (Leader, Co-leader, Full control), `watcher`, `member`. The panel shows `leader` as "Full control".

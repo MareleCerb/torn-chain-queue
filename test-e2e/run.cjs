@@ -54,7 +54,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.6\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
+  check(/Chain Queue Script v0\.9\.7\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
   check(await p.evaluate(() => {
     const box = document.querySelector("#chain-queue .cq-settings");
     return box.lastElementChild.classList.contains("cq-foot");
@@ -114,7 +114,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.6/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v0\.9\.7/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -215,7 +215,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(cards, /Chain 398[\s\S]*#399[\s\S]*5 in queue/);
   const cardTexts = () => cards.evaluate(() => [...document.querySelectorAll("#chain-queue .cq-card")].map((c) => c.innerText.replace(/\s+/g, " ").trim()));
   let ct = await cardTexts();
-  check(ct.length === 8 && /Take a spot/.test(ct[7]), "5 queued: 7 cards (5 filled, 2 open) plus the + slot (" + ct.length + ")");
+  check(ct.length === 9 && /Take a spot/.test(ct[7]) && /Outside hit needed/.test(ct[8]), "5 queued: 7 cards (5 filled, 2 open) plus the + slot and Outside hit needed (" + ct.length + ")");
   check(/^#399 /.test(ct[0]) && ct.filter((x) => /Open slot/.test(x)).length === 2, "cards numbered from the next chain hit, open slots after (" + ct[0] + ")");
   check(ct.some((x) => /Hashul on TouchIfYouCan/.test(x)), "a CAT call shows as owner on target");
   check(/Chain 398/.test(t) && /left/.test(t), "chain bar with count and timer");
@@ -244,11 +244,43 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   ct = await cardTexts();
   check(ct.some((x) => /Cardy \(you\) on Outside/.test(x)), "+ adds your own card with Outside");
 
-  await cards.fill("#chain-queue .cq-admin input", "Mate");
-  await cards.click("text=Add to queue");
+  // v0.9.7: "Add player to queue by name" in the first open slot, the box hidden until the button.
+  const hostText = await cards.evaluate(() => {
+    const b = document.querySelector("#chain-queue .cq-add-open");
+    const c = b && b.closest(".cq-card");
+    const first = [...document.querySelectorAll("#chain-queue .cq-card")].find((e) => !e.dataset.id && !e.classList.contains("cq-plus"));
+    return c && c === first ? "first open slot" : c ? c.className + " " + c.innerText.slice(0, 30) : "none";
+  });
+  check(hostText === "first open slot", "the add-by-name button sits in the first open slot (" + hostText + ")");
+  check((await cards.locator("#chain-queue .cq-add-input").count()) === 0, "the name box is hidden until the button is pressed");
+  check((await cards.locator("#chain-queue .cq-add-open").innerText()) === "Add player to queue by name", "button text");
+  await cards.click("#chain-queue .cq-add-open");
+  check((await cards.locator("#chain-queue .cq-add-input").isVisible()) && (await cards.locator("#chain-queue .cq-add-go").innerText()) === "Add" && (await cards.locator("#chain-queue .cq-add-cancel").innerText()) === "Cancel", "the button shows the box with Add and Cancel");
+  check(await cards.evaluate(() => document.activeElement && document.activeElement.classList.contains("cq-add-input")), "the box gets the focus");
+  await cards.click("#chain-queue .cq-add-cancel");
+  check((await cards.locator("#chain-queue .cq-add-input").count()) === 0 && (await cards.locator("#chain-queue .cq-add-open").count()) === 1, "Cancel hides the box again");
+  await cards.click("#chain-queue .cq-add-open");
+  await cards.fill("#chain-queue .cq-add-input", "Mate");
+  await cards.click("#chain-queue .cq-add-go");
   await cards.waitForTimeout(800);
   ct = await cardTexts();
   check(ct.some((x) => /Mate on Outside/.test(x)), "leader adds a player by name");
+  check((await cards.locator("#chain-queue .cq-add-input").count()) === 0, "after Add the box hides again");
+  check((await cards.locator("#chain-queue .cq-cards .cq-clear").count()) === 0, "Clear queue is no longer under the queue");
+  await cards.click("#chain-queue .cq-settings-btn");
+  check((await cards.locator("#chain-queue .cq-admin-settings .cq-clear").count()) === 1, "Clear queue is in admin Settings");
+  await cards.click("#chain-queue .cq-settings-btn");
+  // v0.9.7: Outside hit needed, next to + Take a spot.
+  check((await cards.locator("#chain-queue .cq-plus-row .cq-outneed").innerText()) === "Outside hit needed", "Outside hit needed sits next to + Take a spot");
+  await cards.click("#chain-queue .cq-outneed");
+  await cards.waitForTimeout(800);
+  ct = await cardTexts();
+  check(/^#\d+ Outside hit needed: anyone can take it/.test(ct[0]), "Outside hit needed puts its card at #1 (" + ct[0] + ")");
+  await cards.locator("#chain-queue .cq-card").first().locator("button.cq-x").click();
+  await cards.locator("#chain-queue .cq-card").first().locator("button.cq-x").click();
+  await cards.waitForTimeout(800);
+  ct = await cardTexts();
+  check(!/Outside hit needed: anyone/.test(ct[0]), "the Outside hit needed card can be removed");
 
   const mine = cards.locator("#chain-queue .cq-card", { hasText: "Cardy (you)" });
   await mine.locator("button.cq-x").click();
@@ -290,6 +322,8 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   for (let i = 0; i < 5; i++) await api("/send", mateApi.token, { type: "join" });
   t = await waitText(mate, /Queue full/);
   check(/Queue full/.test(t) && /Take a spot/.test(t), "10 or more: Queue full card, + still there");
+  check(await cards.waitForFunction(() => { const b = document.querySelector("#chain-queue .cq-add-open"); return !!b && !!b.closest(".cq-plus"); }, null, { timeout: 6000 }).then(() => true, () => false), "no open slot: the add-by-name button sits in the + Take a spot card");
+  check((await mate.locator("#chain-queue .cq-add-open, #chain-queue .cq-outneed").count()) === 0, "members get no add-by-name and no Outside hit needed");
   check((await mate.locator("#chain-queue .cq-eta").count()) === 0, "no time estimates when full");
   await mate.locator("#chain-queue").screenshot({ path: "/tmp/cq-5-member.png" });
 
@@ -340,6 +374,8 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
 
   // Someone else's turn: everyone sees the flicker, only the owner hears it.
   let sv = await api("/poll", alertyApi.token);
+  // v0.9.7: Buddy's hit used his own card (kill feed). He takes a new spot.
+  await api("/send", buddy.token, { type: "join" });
   await api("/send", alertyApi.token, { type: "leave", slotId: sv.slots.find((c) => c.owner === "Alerty").id });
   await api("/send", buddy.token, { type: "chain", count: 101, timer: 72 });
   await waitText(al, /1 in queue/);
@@ -826,7 +862,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
     await fp.click("text=Accept");
     t = await waitText(fp, /Mode: chain/);
     const order = await fp.evaluate(() => {
-      const a = document.querySelector("#chain-queue .cq-admin"), c = document.querySelector("#chain-queue .cq-copy");
+      const a = document.querySelector("#chain-queue .cq-cards"), c = document.querySelector("#chain-queue .cq-copy");
       if (!a || !c) return "missing";
       const after = !!(a.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING);
       // Nothing seen after it but a flash message (the debug line is hidden).
@@ -834,7 +870,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
       while (n && (n.hidden || n.classList.contains("cq-flash"))) n = n.nextElementSibling;
       return after && !n ? "last" : "not last (" + (n && n.className) + ")";
     });
-    check(order === "last", "Full control: Copy queue comes after Add to queue / Clear queue, last of the section (" + order + ")");
+    check(order === "last", "Full control: Copy queue comes after the cards, last of the section (" + order + ")");
     const folk = await api("/login", null, { key: "TTTTTTTTTTTTTTTT" });
     const fx = await api("/send", folk.token, { type: "mode", force: "war" });
     check(!fx.ok && fx.error === "forbidden", "a member cannot force the mode (" + JSON.stringify(fx) + ")");
