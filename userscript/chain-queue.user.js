@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chain Queue
 // @namespace    chain-queue
-// @version      0.9.8
+// @version      1.0.0
 // @description  Companion to CAT Script v3: a shared chain hit queue for faction wars and normal chains. Makes zero requests to torn.com.
 // @author       The Great Stag
 // @match        https://www.torn.com/factions.php*
@@ -18,11 +18,12 @@
 // ==/UserScript==
 
 // ===== Torn API ToS =====
-// Data Storage: Persistent (Full control and Chain watcher names until a leader removes them; queue 12 h after the last chain activity; logins 24 h; settings on your device)
+// Data Storage: Persistent (Full control and Chain watcher names until a leader removes them; queue 12 h after the last chain activity; logins 24 h; panel choices on your device)
 // Data Sharing: Faction
 // Purpose of Use: Competitive advantage: chain coordination for faction chains and wars
 // Key Storage & Sharing: Not stored or shared (your CAT key is sent once a day for one Torn API call, then dropped)
 // Key Access Level: Public (user: profile)
+// Torn staff review: approval pending
 // Outside services: torn-chain-queue.marelecerb.workers.dev (Cloudflare): CAT key once a day, chain and war facts from your page, live link (stream on desktop, long-poll on Torn PDA)
 // ========================
 
@@ -30,12 +31,13 @@
 // This script: asks for consent, logs in with CAT's key once a day, keeps a live link
 // to the worker, and draws what the worker sends. It never clicks, never refreshes,
 // never loads other pages and never sends a request to torn.com.
-// It works only while the member is looking at the page (see VIEWING): tab hidden or not focused, it is off.
+// It works only while the member has the panel open AND is looking at the page (see VIEWING).
+// Panel closed (as it is on every page load), tab hidden or window not focused: it is off.
 
 (function () {
   "use strict";
 
-  const VERSION = "0.9.8";
+  const VERSION = "1.0.0";
   const TAG = "[ChainQueue]";
 
   // One copy per page. Two copies would fight over the panel's spot forever and freeze the page.
@@ -99,25 +101,57 @@
   }
 
   // ---------- VIEWING: Torn's rule, only use a page the member is currently viewing ----------
-  // Tab hidden, or window not focused: everything stops. No reading, no sending, no link, no sound, no timer.
+  // Chain Queue runs only when BOTH are true (v1.0):
+  // - the member opened the panel on this page (it starts closed on every page load), and
+  // - the page is in view (tab visible and window focused).
+  // Otherwise everything stops. No reading, no sending, no link, no timer.
+  // Closed, the script only keeps its closed bar in its spot on the page (shell, below). Nothing else.
   // What was read before and not sent yet is thrown away. It all starts again when the member comes back.
-  // Every read, request and sound also checks alive() itself, in case a browser event is late or missing.
+  // Every read and request also checks alive() itself, in case a browser event is late or missing.
   let awake = false;
+  let panelOpen = false; // never saved: every page load starts closed
   const openRequests = new Set(); // requests in progress, all cancelled when the member leaves
 
   function viewing() {
     return document.visibilityState === "visible" && document.hasFocus();
   }
+  function running() {
+    return panelOpen && viewing();
+  }
   function alive() {
-    const v = viewing();
+    const v = running();
     if (!v && awake) goToSleep();
     return v && awake;
   }
   function syncViewing() {
-    const v = viewing();
+    const v = running();
     if (v && !awake) wakeUp();
     else if (!v && awake) goToSleep();
+    shell.sync();
   }
+
+  // Panel closed: the only thing the script does is keep its closed bar in place when Torn redraws the page.
+  // It reads nothing from the game, sends nothing and keeps no timer. Off when the page is not in view.
+  const shell = {
+    watcher: null,
+    on: false,
+    sync() {
+      const want = !awake && viewing();
+      if (want === this.on) return;
+      this.on = want;
+      if (!this.watcher) this.watcher = new MutationObserver(() => this.place());
+      if (want) {
+        this.watcher.observe(document.body, { childList: true, subtree: true });
+        this.place();
+      } else this.watcher.disconnect();
+    },
+    place() {
+      if (!this.on || awake || !viewing()) return;
+      if (onWarPage() || ui.root) ui.mount();
+      ui.applyTheme();
+    },
+  };
+
   function goToSleep() {
     // Keep the panel as tall as it was, so the page does not jump while paused (v0.9.8).
     if (ui.root && ui.root.isConnected && !ui.keepHeight) ui.keepHeight = ui.root.offsetHeight;
@@ -136,17 +170,19 @@
       }
     }
     openRequests.clear();
-    audio.kill();
     lastState = null;
     ui.cancelDrag();
     ui.dragging = false;
     ui.forgetOrder(); // back from a pause: no slide and no glow
-    ui.phase = "paused";
+    ui.phase = panelOpen ? "paused" : "off";
+    if (!panelOpen) ui.keepHeight = 0; // closed on purpose: no space kept
     ui.info = null;
     ui.render(true);
+    shell.sync();
   }
   function wakeUp() {
     awake = true;
+    shell.sync(); // the full page watcher below takes over
     ui.phase = "idle";
     pageWatcher.observe(document.body, {
       childList: true,
@@ -156,7 +192,6 @@
       attributeFilter: ["data-call-state", "class", "data-cat-status"],
     });
     ticker = setInterval(everySecond, 1000);
-    if (audio.wasOn) audio.unlock();
     ui.render();
     tick();
   }
@@ -1027,6 +1062,17 @@
   }
   function onState(st) {
     if (!alive()) return;
+    // v1.0: only the "X watching" count changed (same queue version, same role, a plain member):
+    // update that number and nothing else, so a member coming or going never redraws the cards.
+    const prev = lastState;
+    if (
+      prev && ui.phase === "live" && st && st.version === prev.version && !st.online && !prev.online && !st.settings &&
+      ((st.you || {}).role || null) === ((prev.you || {}).role || null)
+    ) {
+      prev.watching = st.watching;
+      ui.showWatching();
+      return;
+    }
     lastState = st;
     stateAt = Date.now();
     link.version = st.version;
@@ -1184,7 +1230,7 @@
 #chain-queue .cq-outneed{flex:1 1 140px;cursor:pointer;justify-content:center}
 #chain-queue .cq-outneed:hover{border-color:var(--cq-gold) !important;color:var(--cq-gold-text) !important}
 #chain-queue .cq-flash{color:var(--cq-gold-text);font-size:11px;margin-top:6px}
-#chain-queue .cq-headr button.cq-sound{margin:0;padding:0 6px;font-size:12px;line-height:18px}
+#chain-queue .cq-watching{font-size:11px;color:var(--cq-muted);font-family:Monaco,Menlo,monospace;white-space:nowrap}
 #chain-queue .cq-hint{color:var(--cq-gold-text);font-size:10px;cursor:pointer}
 #chain-queue .cq-card.cq-turn{animation:cq-flicker .8s ease-in-out infinite}
 @keyframes cq-flicker{0%,100%{border-color:var(--cq-turn-border,#C9A84C);background:var(--cq-turn-bg,#232323);box-shadow:0 0 10px var(--cq-turn-border,#C9A84C)}50%{border-color:var(--cq-line);box-shadow:none}}
@@ -1219,7 +1265,6 @@
 #chain-queue.cq-touch .cq-hint,#chain-queue.cq-touch .cq-pausedtag{padding:8px 4px;text-align:right}
 #chain-queue.cq-touch .cq-hint{min-height:44px;display:flex;align-items:center}
 #chain-queue.cq-touch button{min-height:44px;min-width:44px;font-size:14px;touch-action:manipulation}
-#chain-queue.cq-touch .cq-headr button.cq-sound{font-size:16px;padding:0;background:none;border:none}
 #chain-queue.cq-touch select,#chain-queue.cq-touch input[type=text],#chain-queue.cq-touch textarea{font-size:16px;width:100%;max-width:none;min-height:44px;padding:8px 10px}
 #chain-queue.cq-touch textarea{min-height:72px}
 #chain-queue.cq-touch .cq-toggles .cq-seg{display:flex}
@@ -1327,18 +1372,14 @@
     return { count, timer, standby: !count || timer == null || timer <= 0 };
   }
 
-  // Alert times this member picked in Settings (seconds left on the chain timer).
-  function beepAt() {
-    const d = (config.timings && config.timings.flickerAt) != null ? config.timings.flickerAt : 70;
-    return clampSec(store.get("beepAt", d), d);
+  // Alert times, the same for everyone (seconds left on the chain timer). v1.0: no per-member setting.
+  function flickerAt() {
+    const v = config.timings && config.timings.flickerAt;
+    return Number.isFinite(v) ? v : 70;
   }
-  function alarmAt() {
-    const d = (config.timings && config.timings.alarmAt) != null ? config.timings.alarmAt : 30;
-    return clampSec(store.get("alarmAt", d), d);
-  }
-  function clampSec(v, d) {
-    const n = Number(v);
-    return Number.isFinite(n) ? Math.min(300, Math.max(0, Math.round(n))) : d;
+  function redFlashAt() {
+    const v = config.timings && config.timings.redFlashAt;
+    return Number.isFinite(v) ? v : 30;
   }
 
   // Time estimate for the card at position i (0 = next hit).
@@ -1415,7 +1456,6 @@
     phase: "idle",
     info: null,
     showSettings: false,
-    openSmall: false, // chain under 10: the panel starts closed, this opens it until the page reloads
     updateMsg: null,
     moves: [], // when the panel was put in its spot, last 5 s
     retry: null,
@@ -1483,19 +1523,21 @@
       return !!this.dragging;
     },
 
-    // Chain under 10 (or no chain): closed unless the member opened it. From 10: as the member left it.
-    small() {
-      if (this.phase !== "live" || consentNow() !== "accepted" || !lastState) return false;
-      const c = liveChain(lastState);
-      return c.count != null && c.count < 10;
-    },
+    // v1.0: closed on every page load. Opening the panel starts Chain Queue, closing it stops it.
     isCollapsed() {
-      return this.small() ? !this.openSmall : store.get("collapsed", false);
+      return !panelOpen;
+    },
+    // Header "X watching": change the number in place.
+    showWatching() {
+      const el = this.root && this.root.querySelector(".cq-watching");
+      const n = lastState && lastState.watching;
+      if (el && Number.isInteger(n)) el.textContent = n + " watching";
+      else this.render();
     },
     toggleCollapsed() {
       this.keepHeight = 0; // the member changed the size on purpose
-      if (this.small()) this.openSmall = !this.openSmall;
-      else store.set("collapsed", !store.get("collapsed", false));
+      panelOpen = !panelOpen;
+      syncViewing(); // starts or stops everything
       this.render();
     },
 
@@ -1510,13 +1552,13 @@
       this.root.classList.toggle("cq-light", lightMode());
       this.root.classList.toggle("cq-touch", touchMode());
       const collapsed = this.isCollapsed();
-      this.wasSmall = this.small();
       const st = this.phase === "live" ? lastState : null;
       this.drawnStandby = st ? liveChain(st).standby : null;
       const right = h("span", { class: "cq-headr" });
       const paused = this.phase === "paused" && consentNow() === "accepted";
       if (paused) right.append(h("span", { class: "cq-pausedtag" }, "Paused: keep this page in view"));
-      else if (consentNow() === "accepted") right.append(...this.soundControls());
+      else if (collapsed) right.append(h("span", { class: "cq-hint cq-offtag" }, "Off. Open to start"));
+      else if (st && Number.isInteger(st.watching)) right.append(h("span", { class: "cq-watching" }, st.watching + " watching"));
       const head = h(
         "div",
         { class: "cq-head", onclick: () => this.toggleCollapsed() },
@@ -1597,31 +1639,7 @@
       }
     },
 
-    // Sound on/off for this member only. Browsers keep sound locked until the first tap on the page.
-    soundControls() {
-      const on = soundOn();
-      const out = [];
-      if (on && !audio.ready()) {
-        out.push(h("span", { class: "cq-hint", onclick: (e) => (e.stopPropagation(), audio.unlock()) }, "tap to enable sound"));
-      }
-      out.push(
-        h(
-          "button",
-          {
-            class: "cq-sound",
-            title: on ? "Sound on: tap to mute" : "Sound off: tap to turn on",
-            onclick: (e) => {
-              e.stopPropagation();
-              setSound(!on);
-            },
-          },
-          on ? "🔊" : "🔇"
-        )
-      );
-      return out;
-    },
-
-    // Bottom of Settings: version, update check, credit.
+    // Bottom of the panel: version, update check, credit.
     footer() {
       const u = this.updateMsg;
       return h(
@@ -1641,7 +1659,7 @@
               u.link ? h("a", { href: INSTALL_URL, target: "_blank", rel: "noopener" }, "Install the update") : null
             )
           : null,
-        h("div", { class: "cq-terms" }, "Works only while this page is in view. Not checked or approved by Torn staff. Use it at your own risk."),
+        h("div", { class: "cq-terms" }, "Works only while the panel is open and this page is in view. Approval from Torn staff is pending. Use it at your own risk."),
         h(
           "div",
           {},
@@ -1669,7 +1687,7 @@
               "div",
               { class: "cq-notice" },
               h("b", {}, "Paused: keep this page in view."),
-              " Chain Queue is off while you look at something else. It reads nothing, sends nothing and plays no sound. Click this page to start it again."
+              " Chain Queue is off while you look at something else. It reads nothing and sends nothing. Click this page to start it again."
             ),
           ];
         case "live":
@@ -1687,25 +1705,26 @@
             "Persistent. Names a leader gives Full control or Chain watcher: kept until a leader removes them.",
             "Queue, hits, CAT calls and enemy statuses: deleted after 12 h with no chain activity.",
             "Your name, player ID and position: kept 24 h after each login, then deleted the next time your faction uses Chain Queue.",
-            "On your own device: your settings, your 24 h login and the names of your faction members.",
+            "On your own device: your answer to these terms, your panel choices (like Who's on shown or hidden), your 24 h login and the names of your faction members.",
           ],
         ],
         [
           "Data sharing",
           [
             "Faction: what your page shows about the chain and the war goes to the faction members who use Chain Queue.",
-            "Full control and Chain watchers see who has the panel open right now. Full control also sees who used it in the last 24 h.",
+            "Everyone sees how many members have the panel open. Full control and Chain watchers see who has the panel open right now. Full control also sees who used it in the last 24 h.",
             "The server is run by Hashul [4514625], on Cloudflare.",
           ],
         ],
         ["Purpose of use", "Competitive advantage: chain coordination for faction chains and wars"],
         ["Key storage and sharing", "Not stored, not shared. Sent to the Chain Queue server once a day, for one Torn API call (name, faction, position), then dropped"],
         ["Key access level", "Public (user: profile)"],
+        ["Torn staff review", "Approval pending"],
         [
           "Outside services",
           [
             "torn-chain-queue.marelecerb.workers.dev, on Cloudflare: the Chain Queue server.",
-            "Live link: a stream on PC, long-polling on Torn PDA. Only while this page is in view.",
+            "Live link: a stream on PC, long-polling on Torn PDA. Only while the panel is open and this page is in view.",
           ],
         ],
       ];
@@ -1715,8 +1734,8 @@
         h(
           "div",
           { class: "cq-notice" },
-          h("b", {}, "Keep this page in view."),
-          " Torn only allows scripts on a page you are looking at. Switch to another tab, window or app and Chain Queue turns off: it reads nothing, sends nothing and plays no sound.",
+          h("b", {}, "Open the panel to start it. Keep this page in view."),
+          " Chain Queue starts closed on every page load and does nothing until you open it. Close it and it turns off. Torn only allows scripts on a page you are looking at: switch to another tab, window or app and Chain Queue turns off too. Off means it reads nothing and sends nothing.",
           h("br", {}),
           h("b", {}, "A background tab will NOT warn you about the chain.")
         ),
@@ -1724,7 +1743,7 @@
           "div",
           { class: "cq-notice" },
           h("b", {}, "Use it at your own risk."),
-          " Chain Queue is made by a player. Torn staff has not checked or approved it. Torn can ban players for breaking its script rules."
+          " Chain Queue is made by a player. Approval from Torn staff is pending. Torn can ban players for breaking its script rules."
         ),
         h("div", {}, "Chain Queue will reuse your CAT API key to check your faction and position. Never stored."),
         h("table", {}, rows.map(([a, b]) => h("tr", {}, h("td", {}, a), h("td", {}, [].concat(b).map((x) => h("div", {}, x)))))),
@@ -1749,12 +1768,13 @@
       const out = [];
       if (st) {
         // Who's on and Settings: one toggle row, each part on or off. Who's on comes first.
+        // Members have neither (v1.0): no row at all.
         const online = Array.isArray(st.online);
-        out.push(this.toggles(st, online, you));
+        if (!st.settings) this.showSettings = false;
+        if (online || st.settings) out.push(this.toggles(st, online, you));
         if (online && store.get("showOnline", true)) out.push(this.whosOn(st.online, st.users));
         if (this.showSettings) out.push(this.settingsPanel(st));
         else {
-          this.userEl = null;
           this.adminEl = null;
           this.settingsEl = null;
         }
@@ -1763,6 +1783,8 @@
         out.push(this.cards(st, you, admin));
         // Copy queue is the last button of the queue section (v0.9.5).
         out.push(this.copyBar(st));
+        // Version and Check for updates, for everyone (v1.0: was inside Settings).
+        out.push(this.footer());
       }
       if (this.flashMsg) out.push(h("div", { class: "cq-flash" }, this.flashMsg));
       // Connection and reader details: not shown to players, kept in the page for checks and tests.
@@ -1779,7 +1801,7 @@
       return out;
     },
 
-    // One row, like CAT's kill feed switches: Who's on (Full control and Chain watchers) and Settings (everyone).
+    // One row, like CAT's kill feed switches: Who's on (Full control and Chain watchers) and Settings (Full control).
     // Clear queue sits at the end of the row (v0.9.8), Full control only.
     toggles(st, online, you) {
       const seg = h("div", { class: "cq-seg" });
@@ -1794,7 +1816,7 @@
           )
         );
       }
-      seg.append(
+      if (st.settings) seg.append(
         h(
           "span",
           {
@@ -2346,72 +2368,15 @@
       return { plus, el: plus && old.parentNode.classList.contains("cq-plus-row") ? old.parentNode : old };
     },
 
-    // Settings for everyone. Full control also gets the admin part (powers, mode, server usage).
+    // Settings: Full control only (v1.0: players have no settings left). Powers, mode, server usage.
     // The parts with inputs are built once while Settings is open: live updates must not wipe them.
     settingsPanel(st) {
-      if (!this.userEl) this.userEl = this.userSettings();
       if (!this.settingsEl) this.settingsEl = h("div", { class: "cq-sec cq-settings" });
-      const parts = [this.userEl];
-      if (st.settings) {
-        if (!this.adminEl) this.adminEl = this.adminSettings(st.settings);
-        parts.push(this.adminEl, this.modeLine());
-        if (st.usage) parts.push(this.usage(st.usage, st.asOf));
-      }
-      parts.push(this.footer());
+      if (!this.adminEl) this.adminEl = this.adminSettings(st.settings);
+      const parts = [this.adminEl, this.modeLine()];
+      if (st.usage) parts.push(this.usage(st.usage, st.asOf));
       place(this.settingsEl, parts);
       return this.settingsEl;
-    },
-
-    // Sound on/off, alert times, sound test. Saved on this device only.
-    userSettings() {
-      const status = h("div", { class: "cq-muted cq-test-status" });
-      const sound = h("input", { type: "checkbox", class: "cq-sound-box" });
-      sound.checked = soundOn();
-      sound.addEventListener("change", () => {
-        const on = sound.checked;
-        sound.blur();
-        setSound(on, true);
-      });
-      const slider = (key, label, get, hint) => {
-        const input = h("input", { type: "range", min: "0", max: "300", step: "1", class: "cq-range-" + key });
-        input.value = String(get());
-        const val = h("b", {}, fmt(get()));
-        input.addEventListener("input", () => (val.textContent = fmt(Number(input.value))));
-        input.addEventListener("change", () => {
-          store.set(key, clampSec(input.value, get()));
-          input.blur();
-          this.render();
-        });
-        return h("div", {}, h("div", { class: "cq-range" }, h("span", {}, label), input, val), h("div", { class: "cq-muted" }, hint));
-      };
-      // Plays even when muted: it is a test.
-      const test = (name) => () => {
-        audio.unlock();
-        const go = () => audio.play(SOUNDS[name]) || (status.textContent = "Sound is blocked by the browser. Tap the page and try again.");
-        if (audio.ready()) go();
-        else setTimeout(go, 150); // the browser needs a moment to turn sound on
-      };
-      return h(
-        "div",
-        { class: "cq-user-settings" },
-        h("div", { class: "cq-sec-title" }, "Your settings"),
-        h(
-          "div",
-          { class: "cq-opt" },
-          h("label", {}, sound, h("span", { class: "cq-opt-name", style: "margin:0" }, "Activate sound")),
-          slider("beepAt", "Beep starts at", beepAt, "Your turn: the card flickers and you hear a beep every 10 s until the hit."),
-          slider("alarmAt", "Alarm at", alarmAt, "No hit yet: the panel flashes red and you hear one alarm.")
-        ),
-        h(
-          "div",
-          { class: "cq-opt" },
-          h("span", { class: "cq-opt-name" }, "Sound test"),
-          h("div", { class: "cq-muted" }, "Plays on this device only, even when muted."),
-          h("button", { class: "cq-test-beep", onclick: test("ready") }, "Test beep"),
-          h("button", { class: "cq-test-alarm", onclick: test("risk") }, "Test alarm"),
-          status
-        )
-      );
     },
 
     // Full control: who gets which powers.
@@ -2577,14 +2542,6 @@
       this.render();
     },
   };
-
-  // Sound on or off for this member. The 🔊 button and the "Activate sound" box do the same thing.
-  function setSound(on, fromSettings) {
-    store.set("sound", on);
-    if (on) audio.unlock();
-    if (!fromSettings) ui.userEl = null; // redraw the box in Settings
-    ui.render();
-  }
 
   // ---------- panel helpers ----------
   const ROLE_NAMES = { leader: "Full control", watcher: "Chain watcher", member: "Member" };
@@ -2778,8 +2735,8 @@
     const st = ui.phase === "live" ? lastState : null;
     if (st) {
       const lc = liveChain(st);
-      // Chain started, died, or crossed 10: draw the panel again (open/closed, timer or standby).
-      if (lc.standby !== ui.drawnStandby || ui.small() !== ui.wasSmall) ui.render();
+      // Chain started or died: draw the panel again (timer or standby).
+      if (lc.standby !== ui.drawnStandby) ui.render();
       if (!lc.standby) {
         for (const el of ui.root.querySelectorAll(".cq-timer")) el.textContent = fmt(lc.timer);
         for (const el of ui.root.querySelectorAll(".cq-eta[data-k]")) el.textContent = "~" + fmt(etaFor(Number(el.getAttribute("data-k")), lc.timer));
@@ -2797,103 +2754,18 @@
   }
 
   // ---------- Step 5: alerts ----------
-  // Beep time (1:10 unless the member changed it): the next card flickers. Its owner hears a beep
-  //       every 10 s until the hit or the alarm. "Hit needed": everyone hears it.
-  // Alarm time (0:30 unless changed): the whole panel flashes red and one alarm plays.
+  // 1:10 on the chain timer (flickerAt): the next card flickers. Push: your own card flickers once its target is out.
+  // 0:30 (redFlashAt): the whole panel flashes red.
   // A missed turn: the owner stays first and the card keeps flickering.
   // No chain running (count 0, or the timer ran out): no alerts, the queue waits.
   // The panel reads Torn's own timer, so alerts fire on the same second as Torn.
-
-  function soundOn() {
-    const d = !(config.flags && config.flags.soundDefault === false);
-    return !!store.get("sound", d);
-  }
-
-  // Sounds are made here with the Web Audio API: no sound file, no request.
-  const audio = {
-    ctx: null,
-    wasOn: false, // sound was unlocked before the member left the page
-    // The member left the page: cut the sound right away, even in the middle of an alarm.
-    kill() {
-      if (!this.ctx) return;
-      this.wasOn = this.ready();
-      try {
-        this.ctx.close();
-      } catch {
-        // Already closed.
-      }
-      this.ctx = null;
-    },
-    unlock() {
-      if (!alive()) return;
-      try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        if (!this.ctx) this.ctx = new AC();
-        if (this.ctx.state !== "running") {
-          const p = this.ctx.resume();
-          if (p && p.then) p.then(() => ui.render()).catch(() => {});
-        }
-      } catch {
-        // No sound on this browser: the flicker and the red flash still work.
-      }
-    },
-    ready() {
-      return !!this.ctx && this.ctx.state === "running";
-    },
-    // notes: [frequency, start (s), length (s), wave, volume]
-    play(notes) {
-      if (!alive() || !this.ready()) return false;
-      try {
-        const t0 = this.ctx.currentTime + 0.02;
-        for (const [f, at, len, type, vol] of notes) {
-          const o = this.ctx.createOscillator();
-          const g = this.ctx.createGain();
-          o.type = type;
-          o.frequency.setValueAtTime(f, t0 + at);
-          g.gain.setValueAtTime(0.0001, t0 + at);
-          g.gain.exponentialRampToValueAtTime(vol, t0 + at + 0.015);
-          g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
-          o.connect(g);
-          g.connect(this.ctx.destination);
-          o.start(t0 + at);
-          o.stop(t0 + at + len + 0.03);
-        }
-        return true;
-      } catch {
-        return false;
-      }
-    },
-  };
-  const SOUNDS = {
-    ready: [
-      [880, 0, 0.12, "sine", 0.25],
-      [1320, 0.16, 0.2, "sine", 0.25],
-    ],
-    risk: [
-      [440, 0, 0.2, "square", 0.08],
-      [330, 0.25, 0.2, "square", 0.08],
-      [440, 0.5, 0.2, "square", 0.08],
-      [330, 0.75, 0.3, "square", 0.08],
-    ],
-  };
-  // Any tap or key on the page unlocks sound (browsers block it until then).
-  for (const evName of ["pointerdown", "keydown", "touchstart"]) {
-    document.addEventListener(
-      evName,
-      () => {
-        if (consentNow() === "accepted" && !audio.ready()) audio.unlock();
-      },
-      { capture: true, passive: true }
-    );
-  }
 
   function alertPhase(st) {
     if (!st || !st.chain) return null;
     const lc = liveChain(st);
     if (lc.standby) return null;
-    if (lc.timer <= alarmAt()) return "atRisk";
-    if (lc.timer <= beepAt()) return "getReady";
+    if (lc.timer <= redFlashAt()) return "atRisk";
+    if (lc.timer <= flickerAt()) return "getReady";
     return null;
   }
 
@@ -2910,7 +2782,6 @@
     return st.slots.filter((c) => c.owner && c.eta != null && c.eta - gone <= 0);
   }
 
-  const alertState = { key: null, lastBeep: 0, alarmed: false };
   function checkAlerts() {
     const root = ui.root;
     const st = ui.phase === "live" ? lastState : null;
@@ -2939,36 +2810,11 @@
         if (el) el.classList.add("cq-turn");
       }
     }
-
-    // Sounds: once per chain number for the alarm, every 10 s for the beep. A new hit starts over.
-    const key = st && st.chain ? st.chain.count : null;
-    if (key !== alertState.key) {
-      alertState.key = key;
-      alertState.lastBeep = 0;
-      alertState.alarmed = false;
-    }
-    if (!st || !first || !soundOn()) return;
-    const you = st.you || {};
-    const push = st.mode === "war" && st.style === "push";
-    const mine = !!first.owner && first.owner === you.name;
-    const everyone = (first.flags || []).includes("outsideNeeded");
-    const now = Date.now();
-    const every = ((config.timings && config.timings.beepRepeatSeconds) || 10) * 1000;
-    // Hold: the next card's owner hears the beep from the beep time. Push: the owner of a card whose
-    // target is out hears it right away, until the hit. "Outside hit needed" next: everyone, from the beep time.
-    const myTurn = push ? !liveChain(st).standby && readyCards(st).some((c) => c.owner === you.name) : phase === "getReady" && mine;
-    if ((myTurn || (phase === "getReady" && everyone)) && now - alertState.lastBeep >= every) {
-      if (audio.play(SOUNDS.ready)) alertState.lastBeep = now;
-    }
-    if (phase === "atRisk" && !alertState.alarmed) {
-      if (audio.play(SOUNDS.risk)) alertState.alarmed = true;
-    }
   }
 
   function accept() {
     store.set("consent", "accepted");
     store.set("consentVersion", CONSENT_VERSION);
-    audio.unlock(); // the Accept click counts as the tap that unlocks sound
     ui.render();
     if (onWarPage()) link.start();
   }
@@ -2996,7 +2842,7 @@
 
   // The link, the readers and the panel run on the faction page, the player list view and the chain view.
   function tick() {
-    if (!alive()) return;
+    if (!alive()) return shell.place();
     const war = onWarPage();
     if (war || ui.root) ui.mount(); // also takes the panel away when its place is gone
     ui.applyTheme();
@@ -3039,6 +2885,8 @@
     tick();
   });
   window.addEventListener("hashchange", tick);
+  // v1.0: values from older versions that no longer mean anything (sound, alert sliders, remembered open/closed).
+  for (const k of ["sound", "beepAt", "alarmAt", "collapsed"]) store.del(k);
   // The old consent text was accepted: log in again only after the new one is.
   if (store.get("consent", null) === "accepted" && consentNow() !== "accepted") store.del("session");
   for (const ev of ["blur", "focus", "pagehide", "pageshow"]) window.addEventListener(ev, syncViewing);

@@ -3,10 +3,10 @@
 // Bump `version` on every change so scripts know to reload it.
 
 export const CONFIG = {
-  version: "2026-12-12.2",
+  version: "2026-12-13.1",
 
   // Newest member script. "Check for updates" in Settings compares with this. Bump it with every script release.
-  latestScript: "0.9.8",
+  latestScript: "1.0.0",
 
   // Oldest member script allowed. Scripts before 0.9.2 kept working in a background tab, which Torn does not allow.
   minScript: "0.9.2",
@@ -45,11 +45,13 @@ export const CONFIG = {
     ownRow: "li.your",
     playerName: ".honor-text:not(.honor-text-svg)",
     factionLink: 'a[href*="step=profile"]',
-    // War signal (2026-12-09 saved page). CAT shows its bonus row, calls and enemy list even with no war,
-    // so they say nothing. Torn's own war box says it: "waiting" (declared, not started) = no war yet.
+    // War signal (2026-12-09 and 2026-12-13 saved pages). CAT shows its bonus row, calls and enemy list even with no war,
+    // so they say nothing. Torn's own war box says it: "waiting" (declared, not started) = no war yet,
+    // WINNER / LOSER text (resultText) = war over. A war that is over gets no state class of its own.
+    // The script reads the class of the first part found, so both signs are in warBoxStats (all script versions).
     warBox: '[class*="rankBox___"]', // Torn's war box in the war list (both views)
-    warBoxStats: '[class*="statsBox___"]', // its score part: carries the state class
-    warBoxIdle: "waiting___|finished___|ended___|over___", // state classes that mean "no war right now"
+    warBoxStats: '[class*="waiting___"], [class*="resultText___"]', // a part that says "no war right now", if there is one
+    warBoxIdle: "waiting___|resultText___|finished___|ended___|over___", // classes that mean "no war right now"
     warStatusBar: "#cat-war-status-bar", // CAT's bar during a war ("War: on"), player list view only
     warStatusOn: "war\\s*:?\\s*on\\b",
     killFeedLine: ".cat-kf-line",
@@ -70,10 +72,10 @@ export const CONFIG = {
   },
 
   timings: {
-    flickerAt: 70, // seconds left on the chain timer: card flickers + sound
+    flickerAt: 70, // seconds left on the chain timer: the next card flickers
     attackAt: 60, // slot owner starts the attack
-    alarmAt: 30, // no hit yet: whole panel flashes red + one alarm sound for everyone
-    beepRepeatSeconds: 10, // from 1:10 until the hit (or 0:30), the slot owner hears a beep this often
+    redFlashAt: 30, // no hit yet: the whole panel flashes red for everyone
+    alarmAt: 30, // same as redFlashAt, for scripts before 1.0 only. Remove once the faction is on 1.0
     chainResetSeconds: 300, // a hit resets the timer to about 5:00 (to confirm in game)
     graceMs: 10000, // un-call grace: card keeps its spot this long with an empty target, then leaves
     hospResendSeconds: 30, // scripts resend a hospital countdown that moved this much (revive, re-hosp)
@@ -196,7 +198,6 @@ export const CONFIG = {
   },
 
   flags: {
-    soundDefault: true,
     showEta: true,
   },
 };

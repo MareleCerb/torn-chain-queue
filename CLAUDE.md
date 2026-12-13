@@ -4,7 +4,7 @@ Read `docs/SPEC.md` (what we build) and `docs/ROADMAP.md` (status and next step)
 
 ## Project
 
-Companion userscript to CAT Script v3 for Torn faction wars and normal chains (war mode and chain mode, switched on their own), plus a Cloudflare Worker that holds all the logic. Never call it a tool for one kind of war: it is for every war. Owner plays Torn (faction Ethereal Blade, ID 50424).
+Companion userscript to CAT Script v3 for Torn faction wars and normal chains (war mode and peace mode, switched on their own; the code calls peace `chain`), plus a Cloudflare Worker that holds all the logic. Never call it a tool for one kind of war: it is for every war. Owner plays Torn (faction Ethereal Blade, ID 50424).
 
 ## Layout
 
@@ -17,7 +17,8 @@ Companion userscript to CAT Script v3 for Torn faction wars and normal chains (w
 ## Non-negotiable rules
 
 1. Torn scripting rules: read only the page being viewed, zero requests to torn.com, never click or automate game actions, never refresh pages.
-   Torn's rule is "a page you have loaded manually and are currently viewing". So the script is dead when the tab is hidden or the window is not focused: no reading, no sending, no link, no sound, no timer (`VIEWING` in the userscript). Any new read, request, timer or sound must go through `alive()`. Never weaken this.
+   Torn's rule is "a page you have loaded manually and are currently viewing". So the script is dead when the tab is hidden or the window is not focused, and (v1.0) whenever its panel is closed, which it is on every page load: no reading, no sending, no link, no timer (`VIEWING` in the userscript). Closed, it only keeps its closed bar in place (`shell`). Any new read, request or timer must go through `alive()`. Never weaken this.
+   No sound (v1.0, owner decision): CAT already beeps.
 2. No remote code: the worker sends data and config, never JavaScript.
 3. Worker URL is hardcoded and validated in the script (`https://*.workers.dev` only).
 4. API keys: only with explicit consent, Public level, never stored or logged.

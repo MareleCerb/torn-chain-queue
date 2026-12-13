@@ -135,13 +135,14 @@ export class WarRoom extends DurableObject {
     server.serializeAttachment({ pid: me.pid, name: me.name, position: me.position });
     this.seenAt.set(me.name, now);
     server.send(JSON.stringify(this.viewFor(me, now)));
-    // Someone new is on: tell Full control and Chain watchers. Torn PDA asks again after every answer,
-    // which is the same member still on, so it sends nothing. A member leaving shows on the next update.
-    if (!wasOn) this.broadcast(now, true);
+    // Someone new is on: everyone gets the new "X watching" count (v1.0). Torn PDA asks again after every answer,
+    // which is the same member still on, so it sends nothing. A member leaving shows once their grace is over.
+    if (!wasOn) this.broadcast(now);
     return new Response(null, { status: 101, webSocket: client });
   }
 
   // Names with the panel open now, or within the grace (Torn PDA asks again every ~50 s).
+  // v1.0: the script only links while its panel is open, so this is "who has the panel open".
   online(now) {
     const grace = CONFIG.timings.presenceGraceSeconds * 1000;
     const names = new Set();
@@ -188,7 +189,7 @@ export class WarRoom extends DurableObject {
         this.presenceTimer = null;
         const now = Date.now();
         const list = this.online(now);
-        if (list.join(",") !== this.onlineKey) this.broadcast(now, true);
+        if (list.join(",") !== this.onlineKey) this.broadcast(now);
         // Someone still inside their grace: look again.
         if (list.some((n) => !this.openNames().has(n))) this.checkPresenceLater();
       }, CONFIG.timings.presenceGraceSeconds * 1000 + 1000);
@@ -199,10 +200,12 @@ export class WarRoom extends DurableObject {
   viewFor(who, now) {
     const me = { ...who, role: roleFor(who, this.grants, CONFIG) };
     const v = view(this.state, me, now, CONFIG);
-    if (isAdmin(me.role)) {
-      v.online = this.online(now);
-      this.onlineKey = v.online.join(",");
-    }
+    // Everyone: how many members have the panel open (v1.0, "X watching"). The script only connects while
+    // the panel is open and the page is in view, so an open link means the panel is open.
+    const online = this.online(now);
+    this.onlineKey = online.join(",");
+    v.watching = online.length;
+    if (isAdmin(me.role)) v.online = online;
     if (me.role === "leader") {
       v.usage = usageView(this.usage, now, CONFIG.freePlan);
       const rows = this.sql.exec("SELECT DISTINCT name, position FROM sessions WHERE exp > ?", now).toArray();
@@ -270,12 +273,12 @@ export class WarRoom extends DurableObject {
     return r;
   }
 
-  // adminsOnly: a "Who's on" change, which only Full control and Chain watchers see.
-  broadcast(now, adminsOnly) {
+  // Everyone gets their own view. Torn PDA gets a "watching" change only with the next real change
+  // (a long-poll answers only a new state version), which keeps its request count low.
+  broadcast(now) {
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const who = ws.deserializeAttachment();
-        if (adminsOnly && !isAdmin(roleFor(who, this.grants, CONFIG))) continue;
         ws.send(JSON.stringify(this.viewFor(who, now)));
       } catch {
         // A closed socket: the front Worker reconnects on its own.

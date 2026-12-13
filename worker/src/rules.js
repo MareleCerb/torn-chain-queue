@@ -79,13 +79,13 @@ export function timerNow(chain, now) {
 }
 
 // Alert phase from the chain timer.
-// getReady at 1:10 (flicker + sound), atRisk at 0:30 (whole panel red).
+// getReady at 1:10 (the next card flickers), atRisk at 0:30 (whole panel red).
 export function alertFor(chain, now, config) {
   if (!chain.count) return null;
   const t = timerNow(chain, now);
-  // Timer at 0: the chain is over. No alarm, the queue waits for the next chain.
+  // Timer at 0: the chain is over. No alert, the queue waits for the next chain.
   if (t == null || t <= 0) return null;
-  if (t <= config.timings.alarmAt) return "atRisk";
+  if (t <= config.timings.redFlashAt) return "atRisk";
   if (t <= config.timings.flickerAt) return "getReady";
   return null;
 }
@@ -836,7 +836,7 @@ export function nextDeadline(state, now, config) {
   for (const u of cleanUsed(state.usedCalls)) times.push(u.at + (tm.usedCallMs || 60000));
   const c = state.chain;
   if (c.count && c.timer != null && c.at != null) {
-    for (const mark of [tm.flickerAt, tm.alarmAt]) {
+    for (const mark of [tm.flickerAt, tm.redFlashAt]) {
       const at = c.at + (c.timer - mark) * 1000;
       if (at > now) times.push(at);
     }
@@ -991,7 +991,7 @@ export function view(state, me, now, config) {
   }
 
   const chainMode = (state.mode || "chain") === "chain";
-  // No chain running (count 0, or the timer ran out): the queue waits. No timers, no alarms.
+  // No chain running (count 0, or the timer ran out): the queue waits. No timers, no alerts.
   const standby = !c.count || t == null || t <= 0;
   const bonusHits = new Set(config.bonusHits || []);
   const cards = list.map(({ n, slot, wait, eta }, i) => {

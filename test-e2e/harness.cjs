@@ -50,7 +50,7 @@ function makeHarness({ script, log }) {
     };
   `;
   
-  async function newPage(browser, { catKey, pda, html, hash, audio, context } = {}) {
+  async function newPage(browser, { catKey, pda, html, hash, audio, context, closed } = {}) {
     const ctx = await browser.newContext(context || {});
     const page = await ctx.newPage();
     const aborts = {};
@@ -110,7 +110,27 @@ function makeHarness({ script, log }) {
     await page.addInitScript(SHIM(catKey, pda) + (audio ? FAKE_AUDIO : ""));
     await page.goto("https://www.torn.com/factions.php?step=your&type=1" + (hash || "#/war/rank"));
     await page.addScriptTag({ content: SCRIPT });
+    // v1.0: the panel starts closed and does nothing until the member opens it. Open it, like a member would.
+    // closed: true keeps it closed (for the "closed = off" checks).
+    if (!closed) await openPanel(page);
     return page;
+  }
+
+  // Click the panel's header bar, like a member opening or closing it.
+  async function openPanel(page) {
+    await page.waitForSelector("#chain-queue .cq-head", { timeout: 10000 }).catch(() => {});
+    const open = await page.evaluate(() => {
+      const r = document.querySelector("#chain-queue");
+      return !!r && r.classList.contains("cq-open");
+    });
+    if (!open) await page.click("#chain-queue .cq-head").catch(() => {});
+  }
+  async function closePanel(page) {
+    const open = await page.evaluate(() => {
+      const r = document.querySelector("#chain-queue");
+      return !!r && r.classList.contains("cq-open");
+    });
+    if (open) await page.click("#chain-queue .cq-head").catch(() => {});
   }
   
   // What players see, plus the hidden details block (connection, role, readers) used by these checks.
@@ -131,7 +151,7 @@ function makeHarness({ script, log }) {
     return r.json();
   }
 
-  return { newPage, text, seen, waitText, api, LOCAL, WORKER, PAGE };
+  return { newPage, openPanel, closePanel, text, seen, waitText, api, LOCAL, WORKER, PAGE };
 }
 
 module.exports = { makeHarness, LOCAL, WORKER, PAGE };

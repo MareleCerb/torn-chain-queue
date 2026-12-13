@@ -1,6 +1,6 @@
 # Chain Queue: Roadmap and status
 
-Last update: 2026-12-12 (v0.9.7)
+Last update: 2026-12-13 (v1.0.0)
 
 ## Step 0: connection test (DONE)
 
@@ -43,7 +43,7 @@ Conclusions:
 - [x] Settings for Leader/Co-leader: Chain watcher grants by position (Leader/Co-leader not offered) and by name. Saved in the room, applied to every open connection right away.
 - [x] Rules: members can delete their own cards (`leave`); bonus slot follows the claimer's CAT call target. 69 unit tests.
 - [x] Browser test (Playwright, fake Torn page + fake CAT key + local worker): 17 checks, desktop and PDA modes.
-- [ ] In game: install the script, Accept, check "Connected as <you> (Leader)". Then a second member checks their role.
+- [x] In game: install, Accept, roles (done during the 2026-12-12 war).
 
 ## Step 3: readers (DONE 2026-12-05)
 
@@ -63,7 +63,7 @@ Conclusions:
 - [x] Settings: Full control by name (new) and Chain watchers. Hashul has Full control by default in faction 50424, removable by a leader.
 - [x] Worker: `leaders` grants, `enemies` list for admins, `pinned` on bonus cards, Clear keeps enemy statuses. 90 unit tests.
 - [x] Browser test sections 10 and 11 (cards on the saved page, every control, member view, Queue full): 63 checks.
-- [ ] In game: check the cards during a war.
+- [x] In game: cards during a war (2026-12-12 war).
 
 ## Step 5: alerts (DONE 2026-12-06)
 
@@ -74,7 +74,7 @@ Conclusions:
 - [x] Sound made in the script (Web Audio, no file, no request). Speaker button in the header, mute saved per member. "tap to enable sound" while the browser keeps sound locked.
 - [x] Config `2026-12-06.2`: `timings.beepRepeatSeconds` (10).
 - [x] Browser test section 12 (fake sound device counts beeps): 84 checks.
-- [ ] In game: hear the beep at 1:10 on desktop and on Torn PDA, see the flicker and the red flash.
+- [x] In game: beep, flicker and red flash on desktop and Torn PDA (2026-12-12 war). Sound removed in v1.0.
 
 ## v0.6.0: owner feedback after the first test (DONE 2026-12-06)
 
@@ -84,7 +84,7 @@ Conclusions:
 - [x] Panel: connection details hidden, Settings button at the top, footer with the script version.
 - [x] Settings: new Full control text, Chain watchers by name only, Test beep and Test alarm buttons.
 - [x] Config `2026-12-06.3`. 100 unit tests, browser test 94 checks.
-- [ ] In game: call a target in hospital, check where the card lands and its tag. Try the sound test buttons.
+- [x] In game: hospital card position and tags OK (2026-12-12 war). Sound test removed in v1.0.
 
 ## v0.7.0: ready for a long war (DONE 2026-12-06)
 
@@ -99,7 +99,7 @@ Conclusions:
 - [x] Browser test section 14 (usage, page warning, skipped repeats, daily limit). 115 unit tests.
 - [x] War-day kit (Claude Doc): https://claude.ai/artifact/NKt9ebK8VsmZqcAKUqgH2p (member guide, Chain watcher cheat sheet, leaders, war-day checklist).
 - [x] Config `2026-12-06.4`: `shareJitterMs`, `healthStableSeconds`, `freePlan`.
-- [ ] In game: check Server usage today after a war hour, compare with the budget test.
+- [x] In game: Server usage after a war hour is fine (owner keeps monitoring).
 
 ## v0.8.0: chain mode, Copy queue, Who's on (DONE 2026-12-09)
 
@@ -114,7 +114,7 @@ Conclusions:
 - [x] Config `2026-12-09.1`: `warSignals`, `warRefreshSeconds`, `warOffSeconds`, `presenceGraceSeconds`, `bonusHits`.
 - [x] Tests: 133 unit tests (new `chainmode.test.js`), browser test section 15 (chain mode, bonus, copy, Who's on, war switch), budget test in chain mode (`SIM_MODE=chain`).
 - [x] In game: chain view outside a war saved (2026-12-09, war declared and waiting). It showed CAT's bonus row with no war: fixed in v0.9.0.
-- [ ] In game: Copy queue on desktop and on Torn PDA.
+- [x] In game: Copy queue on desktop and Torn PDA works.
 
 ## v0.9.0: owner feedback round (DONE 2026-12-09)
 
@@ -130,8 +130,8 @@ Conclusions:
 - [x] CAT-style bars in gold. Light version when Torn is in light mode.
 - [x] Config `2026-12-09.2`: `latestScript`, `warBox`, `warBoxStats`, `warBoxIdle`, `warStatusOn`, `stylesLight`, `presenceGraceSeconds` 30, `reportTimerDriftSeconds` 2.
 - [x] Tests: 144 unit tests (new `v090.test.js`, pre-war page fixture `prewar-chain.html`), 159 browser checks (new section 16).
-- [ ] War day: check the war box when the war runs (switch to War) and after it ends (back to normal chain). Fix in config if Torn draws it differently.
-- [ ] In game: light mode look, sliders on Torn PDA.
+- [x] War day: War detected when the war ran. After it ended, Auto mode stayed on War: fixed in config 2026-12-13 (see v1.0.0).
+- [ ] In game: light mode look (sliders removed in v1.0).
 
 ## v0.9.1: panel always visible (2026-12-10)
 
@@ -148,7 +148,7 @@ Conclusions:
 - [x] Fixed: stopping and starting the link fast could open two connections, or drop to long-poll for good.
 - [x] Config `2026-12-10.2`. Browser test section 18.
 - [ ] In game: check the pause on Torn PDA (other app, other Torn PDA tab).
-- [ ] Ask Torn staff to confirm the script is fine.
+- [x] Ask Torn staff to confirm the script is fine: mail sent on v0.9.6, follow-up on v1.0.0.
 
 ## v0.9.3: the faction page never freezes (2026-12-10)
 
@@ -160,7 +160,7 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [x] Config `2026-12-10.3`, `latestScript` 0.9.3. `minScript` stays 0.9.2.
 - Found while testing: started twice, v0.8.0 and v0.9.0 already froze on the player list and the chain view. v0.9.1 added the plain faction page.
 - Known limit: 0.9.3 started before an old 0.9.2 copy on the same page shows two panels (no freeze).
-- [ ] In game: the leader updates to 0.9.3 and reloads his faction page. What starts the loop on his phone is not proven. Still freezing: get his full script list and Torn PDA version first.
+- [x] In game: the leader's faction page no longer freezes.
 
 ## v0.9.4: phones and visible moves (2026-12-10)
 
@@ -171,7 +171,7 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [x] Fixed: the panel stopped redrawing while a text box or a dropdown had focus.
 - [x] Config `2026-12-10.4`, `latestScript` 0.9.4. `minScript` stays 0.9.2. Terms unchanged.
 - [x] Tests: `test-e2e/touch.cjs` (section 19), `worker/test/v094.test.js`.
-- [ ] In game, Android Torn PDA: cards, drag handle, the stuck label, the slide.
+- [x] In game, Android Torn PDA: cards, drag handle, stuck label gone, slide (owner keeps monitoring).
 - [ ] In game, Full control: tap Move up several times. The card moves away under the finger; tell us if that is annoying.
 
 ## v0.9.5: Copy queue spot, force the mode (2026-12-11)
@@ -191,8 +191,7 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [x] ToS table in README and in the script header.
 - [x] Old Step 0 test script removed.
 - [x] Config `2026-12-11.2`, `latestScript` 0.9.6. `minScript` stays 0.9.2.
-- [ ] Remove `catKeyStorage` from the config once the whole faction is on 0.9.6.
-- [ ] After the faction OKs it: git tag `v0.9.6`, then send the review mail to Velthir.
+- [x] Review mail sent to Velthir on the v0.9.6 tag. No answer yet: follow-up on v1.0.0 (see v1.0.0).
 
 ## v0.9.7: war feedback (2026-12-12)
 
@@ -203,7 +202,7 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [x] "Add player to queue by name" in the first open slot (or the + card when none). Box hidden until the button, then Add / Cancel. Clear queue moved to admin Settings.
 - [x] Name box on phone cards: no longer depends on the browser growing it (a member saw empty cards on Torn PDA, Android WebView 158). Cause on his page still to confirm.
 - [x] Config `2026-12-12.1`, `latestScript` 0.9.7. `minScript` stays 0.9.2.
-- [ ] Confirm the empty cards are gone on the member's phone.
+- [x] Empty cards gone on the member's phone.
 
 ## v0.9.8: war feedback, round 2 (2026-12-12)
 
@@ -214,43 +213,31 @@ Bug: since v0.9.1 the faction leader's page (iPhone, Torn PDA) freezes on loadin
 - [x] Paused: the panel keeps its height.
 - [x] Keep-in-view line removed from the live panel. Clear queue next to Who's on and Settings.
 - [x] Config `2026-12-12.2`, `latestScript` 0.9.8. `minScript` stays 0.9.2 (older scripts still work; their time estimates ignore Push and grouped slots until they update).
-- [ ] Watch a Push war: gap count and ASAP times right? Is 60 s enough for CAT to drop a call after its target is hit?
+- [x] Push war watched: gap count, ASAP times and the 60 s call wait were fine.
 
-## Postponed from v0.9.4, for after the war (owner, 2026-12-10)
+## Dropped (owner, 2026-12-13)
 
-The owner postponed both. Ask for the owner's OK on the second Torn API call and the new terms before building.
+- Add a player from a member list, and Chain watchers by position (both postponed on 2026-12-10). Not doing them: no second Torn API call, no new terms. Adding by name (v0.9.7) and Chain watchers by name stay.
 
-### Add a player (handoff section 6)
+## Step 6: live war (DONE 2026-12-12 to 13, war won 1,816 to 12)
 
-- A "+ Add a player" button opens a list inside the panel (PC and phones). It replaces the name box. Tap again to close.
-- Search box on top, one row per faction member. A tap adds that player at the end, with Outside. The list stays open.
-- Members who are on come first, then A to Z. Tags: "on now", and "in queue x2" with the real count.
-- Real faction members only, no "add anyway". The worker refuses other names from any script version (`bad_add`, "Unknown player name.").
-- No list yet: nobody can be added by hand, show "The member list is not ready yet.". CAT calls and + Take a spot still work.
-- Where names come from: at `/login`, if the stored list is missing or over 1 h old, a second Torn API call with the same key (the faction's members), then the key is dropped. Names and positions only. The new list replaces the old one.
-- Anyone with a valid Chain Queue login also counts as a member. The call fails: the login still works, the old list stays.
-- `GET /roster`, Full control and Chain watchers only, called once each time the list opens. Not in every state. Add it to the version check in `index.js`.
-- Only logins from that version or newer trigger the call (older ones agreed to ONE call).
-- Check Torn's own API docs first (v2 has `/faction/{id}/members`; unofficial docs say a Public key is enough).
-- Terms: key row "up to two Torn API calls (your profile, and your faction's member list), then dropped". Storage row: faction member names and positions, kept until a newer list replaces them. Raise `CONSENT_VERSION` to 3. Same changes in SPEC.
-- Gap found: a login lasts 24 h, so the list could stay empty for a day after the update. Accepting the new terms must log in again.
-- Checks: a name that is not a member refused, a real one works, no list yet refused; list fetched when old, not when fresh, not for an older script, a failed call does not block the login, the key is never stored; `/roster` refused to plain members; search, add two in a row, tags, a member sees no button; everyone asked again, nothing sent before Accept.
+- [x] Whole faction on the script, war played with it. Feedback collected: v0.9.7, v0.9.8 and v1.0.0.
 
-### Chain watchers by position (handoff section 7, needs the list above)
+## v1.0.0: first full release (2026-12-13)
 
-- In Settings, above the Chain watchers names: one checkbox per faction position with its number of members ("Chain command (6)"). Full control only.
-- Ticked and saved: every member with that position is a Chain watcher. Unticked: they lose it, unless also listed by name.
-- Leader and Co-leader not offered. A position nobody holds is not offered. A ticked one that becomes empty stays as "(0)".
-- Position changes in Torn apply at the next list refresh.
-- No list yet: show "The member list is not ready yet.", and saving must not clear ticked positions.
-- Nothing ticked at first. New field (`watcherPositions`), not the old `grants.positions`. A save from an older script leaves it unchanged.
-- It replaces the "Chain watchers: by name only" decision in SPEC.
-- Checks: tick, untick, name plus position, position change after a refresh, empty position, a 0.9.3 save keeps the ticks, members and Chain watchers cannot change them.
-
-## Step 6: live war
-
-- [ ] Before the war: try chain mode on a normal faction chain (free practice of the queue and alerts).
-- [ ] Whole faction on v0.9.5 (Torn PDA members: update by hand), one Chain watcher on standby. Use the war-day checklist in the War-Day Kit doc. Check Settings shows "Mode: War" when the war starts. If detection misses it, Full control picks War in Settings. Collect feedback.
+- [x] War end fix (worker config only, every script version): a finished war box has no state class, only WINNER / LOSER text. `warBoxStats` now picks the `waiting___` part or the `resultText___` label, `warBoxIdle` matches both. Test on the saved page (`fixtures/postwar-rank.html`).
+- [x] The panel starts closed on every page load. Closed = off: no reading, no sending, no link, no timer. The script only keeps its closed bar in place ("Off. Open to start"). Opening it starts Chain Queue, closing it stops it.
+- [x] "Who's on" now means "has the panel open" (the script only connects while open). New "X watching" count in the header, for everyone (`watching` in every state). A change of the count alone updates only that number on a member's panel: the cards are not redrawn.
+- [x] Sound removed: beeps, alarm, speaker button, Activate sound, sliders, sound test, `beepRepeatSeconds`, `soundDefault`. CAT already beeps. Alert times fixed for everyone: flicker at 1:10 (`flickerAt`), red flash at 0:30 (`redFlashAt`; `alarmAt` kept only for scripts before 1.0).
+- [x] Settings for Full control only (members had nothing left). Version and Check for updates moved to the bottom of the panel, for everyone.
+- [x] Consent text: closed = off, the watching count, no word about sound. `CONSENT_VERSION` stays 3 (Chain Queue only does less than before, the ToS table rows are the same).
+- [x] Docs brought up to date (README, SPEC, ROADMAP, test README).
+- [x] Config `2026-12-13.1`, `latestScript` 1.0.0. `minScript` stays 0.9.2.
+- [ ] Git tag `v1.0.0` once pushed.
+- [ ] Staff review: follow-up to Velthir (no answer to the v0.9.6 mail), plus two other staff members, on the v1.0.0 tag.
+- [ ] Forum post, only after staff approval and the faction's OK.
+- [ ] Next war: one Ctrl+S of the war page while the war runs, to confirm a running war box shows no WINNER / LOSER.
+- [ ] Remove `catKeyStorage` (scripts before 0.9.6) and `alarmAt` (scripts before 1.0) from the config once the whole faction is on 1.0.
 
 ## Ideas on hold
 
@@ -259,11 +246,7 @@ The owner postponed both. Ask for the owner's OK on the second Torn API call and
 
 ## To confirm in game
 
-- Step 3: open the war page, check the status line ("Reading: chain ..., N calls, N enemies, war on page").
-- The bonus row text once a bonus is claimed (the reader expects the claimer's name after the colon; saved pages only had "unclaimed").
-- Kill feed lines for normal hits (saved pages only had a STOLEN line).
-
+- Confirmed in the 2026-12-12 war: the status line, the bonus row once claimed, kill feed lines for normal hits.
 - `--` rows in Recent attacks are failed attacks.
 - A hit resets the chain timer to about 5:00.
-- Sound on Torn PDA (its web view may block sound differently from Chrome).
-- Sound with the Torn tab in the background (Chrome slows timers in hidden tabs; the first beep still comes with the worker's 1:10 update).
+- A running war box shows no WINNER / LOSER (save the war page mid-war).

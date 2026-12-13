@@ -13,10 +13,13 @@ Chain Queue: a companion userscript to CAT Script v3 for Torn faction wars and n
 Open this link with Tampermonkey (desktop) or add it in Torn PDA's userscripts:
 https://raw.githubusercontent.com/MareleCerb/torn-chain-queue/main/userscript/chain-queue.user.js
 
-Needs CAT Script v3 with your API key set. Go to your faction page or chain view and click Accept.
+Needs CAT Script v3 with your API key set. Go to your faction page or chain view, open the Chain Queue bar and click Accept.
 
-## Current stage: v0.9.8, Step 6 (first live war) in progress
+The panel starts closed on every page load. Closed, Chain Queue is off: it reads nothing and sends nothing. Open it to start it.
 
+## Current stage: v1.0.0, ready for Torn staff review
+
+- v1.0.0: first full release, after a live war (won). The panel starts closed and Chain Queue does nothing until a member opens it; closing it turns it off. Sound removed (CAT already beeps). Members have no settings left, so only Full control sees the Settings button. The version and Check for updates sit at the bottom of the panel. The header shows "X watching" (members with the panel open). Fixed: Auto mode stayed on War after the war ended (Torn's finished war box only says WINNER / LOSER).
 - v0.9.8: CAT sync fix (a card used for a hit on someone else no longer loses its CAT call); Chain mode renamed Peace; war has two styles, Push (ATK ASAP, the default when a war starts) and Hold (ATK 1:00), switched by Full control and Chain watchers; three or more open slots in a row show as one card; the panel keeps its height while paused; Clear queue sits next to Who's on and Settings; the keep-in-view line under them is gone.
 
 - v0.9.7: every CAT call has a card; a hit removes the hitter's card; cards on hospital targets wait at the spot where the target is out, with open slots in front; "Outside hit needed" button; "Add player to queue by name" sits in the first open slot; Clear queue moved to admin Settings; name box fix on phones.
@@ -27,7 +30,7 @@ Needs CAT Script v3 with your API key set. Go to your faction page or chain view
 
 ## Files
 
-- `userscript/chain-queue.user.js`: the member script (consent, login, live link, readers, queue panel, alerts, Settings, Copy queue, Who's on, phone layout).
+- `userscript/chain-queue.user.js`: the member script (consent, login, live link, readers, queue panel, alerts (flicker and red flash), Settings, Copy queue, Who's on, phone layout).
 - `worker/src/index.js`: router (`/ping`, `/config`, `/login`, `/stream`, `/poll`, `/send`).
 - `worker/src/room.js`: war room, one SQLite Durable Object per faction.
 - `worker/src/rules.js`: every queue rule as pure functions. Tests in `worker/test/` (`npm test`).
@@ -40,7 +43,7 @@ Cloudflare Workers Builds deploys on every push to `main`, using `wrangler.toml`
 
 ## Torn rules
 
-Works only while the Chain Queue page is in view: tab away and it stops completely (no reading, no sending, no alerts). Not checked or approved by Torn staff, use at your own risk.
+Works only while the member has the Chain Queue panel open and the page is in view. Closed panel, or tab away: it stops completely (no reading, no sending, no alerts). Approval from Torn staff is pending, use at your own risk.
 
 Reads only the page being viewed, never clicks, never sends requests to torn.com. Every hit is a human click.
 
@@ -48,9 +51,10 @@ Reads only the page being viewed, never clicks, never sends requests to torn.com
 
 | Field | Value |
 | --- | --- |
-| Data storage | Persistent. Full control and Chain watcher names: until a leader removes them. Queue, hits, CAT calls, enemy statuses: deleted after 12 h with no chain activity. Name, player ID, position: 24 h after each login, then deleted the next time the faction uses Chain Queue. On the device: settings, 24 h login, faction member names |
-| Data sharing | Faction: page facts go to faction members using Chain Queue. Full control and Chain watchers see who has the panel open; Full control also sees who used it in the last 24 h. Server run by Hashul [4514625], on Cloudflare |
+| Data storage | Persistent. Full control and Chain watcher names: until a leader removes them. Queue, hits, CAT calls, enemy statuses: deleted after 12 h with no chain activity. Name, player ID, position: 24 h after each login, then deleted the next time the faction uses Chain Queue. On the device: answer to the terms, panel choices, 24 h login, faction member names |
+| Data sharing | Faction: page facts go to faction members using Chain Queue. Everyone sees how many members have the panel open; Full control and Chain watchers see who; Full control also sees who used it in the last 24 h. Server run by Hashul [4514625], on Cloudflare |
 | Purpose of use | Competitive advantage: chain coordination for faction chains and wars |
 | Key storage and sharing | Not stored, not shared. Reuses your CAT key: sent to the Chain Queue server once a day for one Torn API call (name, faction, position), then dropped |
 | Key access level | Public (user: profile) |
-| Outside services | torn-chain-queue.marelecerb.workers.dev (Cloudflare): CAT key once a day, chain and war facts from your page, live link (stream on PC, long-polling on Torn PDA), only while the page is in view |
+| Torn staff review | Approval pending |
+| Outside services | torn-chain-queue.marelecerb.workers.dev (Cloudflare): CAT key once a day, chain and war facts from your page, live link (stream on PC, long-polling on Torn PDA), only while the panel is open and the page is in view |

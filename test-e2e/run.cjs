@@ -11,7 +11,7 @@ let failures = 0;
 const check = (ok, label) => { out((ok ? "PASS " : "FAIL ") + label); if (!ok) failures++; };
 
 const { makeHarness } = require("./harness.cjs");
-const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log: out });
+const { newPage, openPanel, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log: out });
 
 (async () => {
   // CHROME_PATH: use an already installed Chromium when the Playwright version has no browser of its own.
@@ -38,7 +38,10 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
     const segs = [...row.querySelectorAll(".cq-seg > span")].map((x) => x.className.split(" ")[0]);
     return row.classList.contains("cq-toggles") && segs.join(",") === "cq-seg-online,cq-settings-btn";
   }), "Who's on and Settings share one toggle row at the top, right under the header");
-  check(!/Chain Queue Script v/.test(vis), "the version line is not in the main panel (it lives in Settings)");
+  check(/Chain Queue Script v1\.0\.0\s*\[Check for updates\]/.test(vis), "v1.0: version line + Check for updates at the bottom of the panel, for everyone");
+  check(await p.evaluate(() => document.querySelector("#chain-queue .cq-body").lastElementChild.previousElementSibling.classList.contains("cq-foot")), "the version block is the last thing players see in the panel");
+  check(!/watching/.test(await p.locator("#chain-queue .cq-head").innerText()) || /1 watching/.test(await p.locator("#chain-queue .cq-head").innerText()), "header shows \"1 watching\" (only Boss has the panel open)");
+  check((await p.locator("#chain-queue .cq-sound, #chain-queue .cq-sound-box").count()) === 0, "no sound button anywhere");
   check(!/⚔️ War|⛓️ Chain/.test(vis), "no mode label in the header");
   check(await p.evaluate(() => !JSON.stringify(window.GM_getValue("cq_session", {})).includes("AAAA")), "API key not stored by Chain Queue");
 
@@ -54,11 +57,9 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(p, /Chain watchers/);
   check((await p.locator("#chain-queue .cq-admin-settings input[type=checkbox]").count()) === 0, "admin Settings has no position checkboxes (Chain watchers by name)");
   check(/without access to admin Settings/.test(t), "new Chain watchers text");
-  check(/Chain Queue Script v0\.9\.8\s*\[Check for updates\][\s\S]*Not checked or approved by Torn staff[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of Settings");
-  check(await p.evaluate(() => {
-    const box = document.querySelector("#chain-queue .cq-settings");
-    return box.lastElementChild.classList.contains("cq-foot");
-  }), "the version block is the last thing in Settings");
+  check(/Chain Queue Script v1\.0\.0\s*\[Check for updates\][\s\S]*Approval from Torn staff is pending[\s\S]*built by Hashul \[4514625\] @ The Great Stag/.test(await seen(p)), "version line + Check for updates, then the credit line, at the bottom of the panel");
+  check(!/Your settings|Activate sound|Sound test|Beep starts|Alarm at/.test(t), "Settings has no player part left (no sound, no sliders)");
+  check(await p.evaluate(() => !document.querySelector("#chain-queue .cq-settings .cq-foot")), "the version block is no longer inside Settings");
   check(/Gives specific users control over the chain queue, allowing them to add\/remove and reorder\. Add them by name, separated by a comma/.test(t), "new Full control text");
   check(await p.evaluate(() => document.querySelector("#chain-queue textarea.cq-leaders").value === "Hashul"), "Full control list starts with Hashul (default)");
   const hashulEB = await api("/login", null, { key: "EEEEEEEEEEEEEEEE" });
@@ -101,10 +102,21 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(nokey, /needs the API key/);
   check(/needs the API key you set in CAT/.test(t), "clear message when CAT has no key");
 
-  out("--- 7. collapse");
+  out("--- 7. close the panel = Chain Queue off (v1.0)");
   await p.click("#chain-queue .cq-head");
   t = await text(p);
-  check(!/Connected/.test(t) && (await p.locator("#chain-queue .cq-body").count()) === 0, "header click collapses the panel");
+  check(!/Connected/.test(t) && (await p.locator("#chain-queue .cq-body").count()) === 0, "header click closes the panel");
+  check(/Off\. Open to start/.test(await seen(p)), "closed bar says Chain Queue is off");
+  await p.waitForTimeout(1500);
+  const closedReqs = Object.values(p.reqs).reduce((a, b) => a + b, 0), closedSent = p.sent.length;
+  await api("/send", kiwi.token, { type: "join" }); // the queue changes while Boss has it closed
+  await p.evaluate(() => { document.querySelector(".faction-war").textContent = "ENEMY LIST changed"; });
+  await p.waitForTimeout(5000);
+  check(Object.values(p.reqs).reduce((a, b) => a + b, 0) === closedReqs && p.sent.length === closedSent, "closed: zero requests and nothing sent for 5 s, even with the queue and the page changing");
+  await p.click("#chain-queue .cq-head");
+  t = await waitText(p, /Connected as Boss/);
+  check(/Connected as Boss/.test(t) && /live stream/.test(t), "open again: it reconnects by itself");
+  await p.click("#chain-queue .cq-head");
 
   out("--- 8. readers: player list view (saved page)");
   // Hashul is in a separate test faction (60000), so this room starts empty.
@@ -114,7 +126,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(/Reading: chain 398, 5 calls, 20 enemies, 1 kill feed lines, war on page\./.test(t), "status line shows what the readers see");
   await rank.click("#chain-queue .cq-settings-btn");
   t = await waitText(rank, /built by Hashul/);
-  check(/Chain Queue Script v0\.9\.8/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown in Settings");
+  check(/Chain Queue Script v1\.0\.0/.test(t) && /built by Hashul \[4514625\] @ The Great Stag/.test(t), "tagline shown at the bottom of the panel");
   check(await rank.evaluate(() => {
     const a = [...document.querySelectorAll("#chain-queue .cq-foot a")].map((x) => x.href);
     return a[0] === "https://www.torn.com/profiles.php?XID=4514625" && a[1] === "https://www.thegreatstag.com/";
@@ -136,11 +148,16 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   await rank.locator("#chain-queue").screenshot({ path: "/tmp/cq-3-reading.png" });
 
   // The timer counts down like Torn does: no chain message while it matches the worker's own countdown.
-  await rank.evaluate(() => {
+  // Start from the worker's own countdown right now, so the page and the worker agree.
+  const wk = await api("/poll", hashul.token);
+  // Driven by the real clock (not by counting interval ticks), so a busy machine cannot make it fall behind.
+  await rank.evaluate((start) => {
     const el = document.querySelector(".chain-box-timeleft");
-    let left = 275 - 2;
-    window.__cd = setInterval(() => { left -= 1; el.textContent = "0" + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"); }, 1000);
-  });
+    const t0 = Date.now();
+    const draw = () => { const left = Math.ceil(start - (Date.now() - t0) / 1000); el.textContent = "0" + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"); };
+    draw();
+    window.__cd = setInterval(draw, 200);
+  }, wk.chain.timer);
   rank.sent.length = 0;
   await rank.waitForTimeout(4500);
   check(count(rank, "chain") === 0, "a normal countdown sends nothing (" + types(rank).join(",") + ")");
@@ -338,11 +355,11 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check((await mate.locator("#chain-queue .cq-eta").count()) === 0, "no time estimates when full");
   await mate.locator("#chain-queue").screenshot({ path: "/tmp/cq-5-member.png" });
 
-  out("--- 12. alerts: flicker at 1:10, beeps, red at 0:30, mute");
+  out("--- 12. alerts: flicker at 1:10, red at 0:30, no sound at all (v1.0)");
   const al = await newPage(browser, { catKey: "HHHHHHHHHHHHHHHH", audio: true });
   await al.click("text=Accept");
   await waitText(al, /Connected as Alerty/);
-  check((await al.locator("#chain-queue .cq-sound").innerText()) === "🔊", "sound button shows sound on by default");
+  check((await al.locator("#chain-queue .cq-sound").count()) === 0, "no sound button in the header");
   const alertyApi = await api("/login", null, { key: "HHHHHHHHHHHHHHHH" });
   const buddy = await api("/login", null, { key: "IIIIIIIIIIIIIIII" });
   // These checks are for Hold (1:00). A war starting sets Push, so pick Hold once the war is seen.
@@ -354,28 +371,23 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   await al.evaluate(() => { window.__tones.length = 0; });
   await api("/send", buddy.token, { type: "chain", count: 100, timer: 75 });
   await waitText(al, /2 in queue/);
-  const beeps = () => al.evaluate(() => window.__tones.filter((f) => f === 1320).length);
-  const alarms = () => al.evaluate(() => window.__tones.filter((f) => f === 330).length / 2);
+  // v1.0: Chain Queue plays no sound (CAT does that). The fake sound device must stay silent.
+  const alTones = () => al.evaluate(() => window.__tones.length);
   const turnOn = (i) => al.evaluate((i) => { const e = document.querySelector('#chain-queue .cq-card[data-i="' + i + '"]'); return !!e && e.classList.contains("cq-turn"); }, i);
   const risk = () => al.evaluate(() => document.querySelector("#chain-queue").classList.contains("cq-risk"));
   const firstText = () => al.locator('#chain-queue .cq-card[data-i="0"]').innerText();
   async function waitFor(fn, ms = 10000) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await al.waitForTimeout(200); } return false; }
-  check(/Alerty \(you\)/.test(await firstText()) && !(await turnOn(0)) && (await beeps()) === 0, "before 1:10: no flicker, no sound");
+  check(/Alerty \(you\)/.test(await firstText()) && !(await turnOn(0)), "before 1:10: no flicker");
   check(await waitFor(() => turnOn(0)), "at 1:10 the next card flickers");
   await al.waitForTimeout(400);
-  check((await beeps()) === 1, "owner hears a beep at 1:10 (" + (await beeps()) + ")");
+  check((await alTones()) === 0, "no sound at 1:10 (" + (await alTones()) + " tones)");
   check(!(await turnOn(1)) && !(await risk()), "only the next card flickers, panel not red yet");
   await al.locator("#chain-queue").screenshot({ path: "/tmp/cq-6-flicker.png" });
-  await al.waitForTimeout(10500);
-  check((await beeps()) === 2, "beep repeats every 10 s until the hit (" + (await beeps()) + ")");
 
   await api("/send", buddy.token, { type: "chain", count: 100, timer: 33 });
   check(await waitFor(risk, 8000), "at 0:30 with no hit the whole panel flashes red");
-  await al.waitForTimeout(400);
-  check((await alarms()) === 1, "everyone hears one alarm at 0:30");
-  const beepsAtRisk = await beeps();
-  await al.waitForTimeout(2500);
-  check((await alarms()) === 1 && (await beeps()) === beepsAtRisk, "alarm plays once, beeps stop at 0:30");
+  await al.waitForTimeout(1500);
+  check((await alTones()) === 0, "no sound at 0:30");
   check(await turnOn(0), "card still flickers while red");
   await al.locator("#chain-queue").screenshot({ path: "/tmp/cq-7-red.png" });
 
@@ -396,43 +408,25 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   await api("/send", buddy.token, { type: "chain", count: 101, timer: 72 });
   await waitText(al, /1 in queue/);
   check(/Buddy/.test(await firstText()) && (await waitFor(() => turnOn(0))), "Buddy's turn: Alerty sees his card flicker");
-  const b0 = await beeps();
-  await al.waitForTimeout(2500);
-  check((await beeps()) === b0, "no beep for someone else's turn");
 
-  // Nobody queued at 1:10: everyone hears it.
+  // Nobody queued at 1:10: "Outside hit needed" flickers for everyone.
   sv = await api("/poll", buddy.token);
   await api("/send", buddy.token, { type: "leave", slotId: sv.slots.find((c) => c.owner === "Buddy").id });
   await waitText(al, /Outside hit needed/);
-  check(await waitFor(async () => (await beeps()) === b0 + 1, 4000), "Outside hit needed at 1:10: everyone hears the beep");
-
-  // Mute: saved for this member, no more sounds.
-  await al.click("#chain-queue .cq-sound");
-  check((await al.locator("#chain-queue .cq-sound").innerText()) === "🔇" && (await al.evaluate(() => window.GM_getValue("cq_sound"))) === false, "mute saved for this member");
-  const a0 = await alarms();
+  check(await waitFor(() => turnOn(0), 4000), "Outside hit needed at 1:10: the card flickers for everyone");
   await api("/send", buddy.token, { type: "chain", count: 101, timer: 31 });
-  check(await waitFor(risk, 6000), "muted: red flash still shows");
-  await al.waitForTimeout(1500);
-  check((await alarms()) === a0, "muted: no alarm sound");
+  check(await waitFor(risk, 6000), "red flash at 0:30");
+  check((await alTones()) === 0, "still no sound after a whole round of alerts");
+  // v1.0: closing the panel turns Chain Queue off. No red flash, no link, nothing.
   await al.click("#chain-queue .cq-head");
-  check(await risk(), "collapsed panel still flashes red");
+  await al.waitForTimeout(500);
+  check(!(await risk()) && /Off\. Open to start/.test(await al.locator("#chain-queue .cq-head").innerText()), "closed panel: off, no red flash");
   await al.click("#chain-queue .cq-head");
+  await waitText(al, /Connected as Alerty/);
   await api("/send", buddy.token, { type: "chain", count: 102, timer: 300 });
   check(await waitFor(async () => !(await risk()) && !(await turnOn(0))), "next hit: all calm again");
 
-  out("--- 13. v0.6.0: sound test, target tags");
-  await al.click("#chain-queue .cq-settings-btn");
-  await waitText(al, /Sound test/);
-  const tones0 = await al.evaluate(() => window.__tones.length);
-  await al.click("#chain-queue .cq-test-beep");
-  await al.waitForTimeout(400);
-  const bt = await al.evaluate((n) => window.__tones.slice(n), tones0);
-  check(bt.includes(1320), "Test beep plays the 1:10 beep, even when muted (" + bt + ")");
-  await al.click("#chain-queue .cq-test-alarm");
-  await al.waitForTimeout(400);
-  check((await al.evaluate((n) => window.__tones.slice(n).filter((f) => f === 330).length, tones0)) === 2, "Test alarm plays the 0:30 alarm");
-  await al.click("#chain-queue .cq-settings-btn");
-
+  out("--- 13. v0.6.0: target tags (sound test removed in v1.0)");
   // Buddy's target goes to hospital: the card keeps its target and shows a tag with the time left.
   await api("/send", buddy.token, { type: "targets", targets: [{ id: 4436707, status: "Okay", name: "OynxVale" }] });
   await api("/send", alertyApi.token, { type: "admin", action: "add", owner: "Buddy", target: { id: 4436707, name: "OynxVale" } });
@@ -555,15 +549,23 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   t = await waitText(ch, /who's on \(2\)/i);
   check(/who's on \(2\)/i.test(t) && /Mo/.test(t), "Mo opens the panel: Chainy sees him in Who's on right away");
   check(!/who's on|used in the last/i.test(await seen(moPage)), "members do not see Who's on");
-  check((await moPage.locator("#chain-queue .cq-settings-btn").count()) === 1, "members have the Settings button too");
-  await moPage.click("#chain-queue .cq-settings-btn");
-  t = await waitText(moPage, /Sound test/);
-  check(/Activate sound/.test(t) && /Beep starts at/.test(t) && !/admin settings|Full control|Server usage/i.test(t), "members see only their own settings");
-  await moPage.click("#chain-queue .cq-settings-btn");
+  check((await moPage.locator("#chain-queue .cq-settings-btn, #chain-queue .cq-toggles").count()) === 0, "v1.0: members have no settings, so no Settings button and no toggle row");
+  check(/2 watching/.test(await moPage.locator("#chain-queue .cq-head").innerText()), "members see \"2 watching\" in the header");
+  // Pip comes on (a long-poll held open, no queue change): Mo's count goes up, his cards are not redrawn.
+  await moPage.waitForTimeout(4500); // let any short message (4 s) run out: its end redraws the panel on purpose
+  await moPage.evaluate(() => { window.__keep = document.querySelector("#chain-queue .cq-card"); });
+  const pipVer = (await api("/poll", pip.token)).version;
+  const pipHold = fetch(LOCAL + "/poll?since=" + pipVer, { headers: { "X-CQ-Version": "99.0.0", Authorization: "Bearer " + pip.token } }).catch(() => {});
+  await waitText(moPage, /3 watching/, 8000);
+  const pipVer2 = (await api("/poll", mo.token)).version;
+  const kept = await moPage.evaluate(() => !!window.__keep && window.__keep.isConnected);
+  // A real queue change in the meantime (Mo's own page reports) redraws on purpose: only then may the card change.
+  check(/3 watching/.test(await moPage.locator("#chain-queue .cq-head").innerText()) && (kept || pipVer2 !== pipVer), "someone new watching: the count goes up, the cards are not redrawn (" + (kept ? "kept" : "queue changed") + ")");
+  await pipHold;
   check((await moPage.locator("#chain-queue .cq-copy-btn").count()) === 1, "members have the Copy queue button");
   // Both toggles on: Who's on first, then Settings.
   await ch.click("#chain-queue .cq-settings-btn");
-  await waitText(ch, /Sound test/);
+  await waitText(ch, /Server usage today/);
   check(await ch.evaluate(() => {
     const on = document.querySelector("#chain-queue .cq-online");
     const set = document.querySelector("#chain-queue .cq-settings");
@@ -571,7 +573,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   }), "Who's on and Settings both open: Who's on comes first");
   await ch.click("#chain-queue .cq-settings-btn");
   await ch.click("#chain-queue .cq-seg-online");
-  check(!(await ch.locator("#chain-queue .cq-online").count()) && /who's on 2/i.test(await seen(ch)), "Who's on can be hidden (the toggle keeps the count)");
+  check(!(await ch.locator("#chain-queue .cq-online").count()) && /who's on [23]/i.test(await seen(ch)), "Who's on can be hidden (the toggle keeps the count)");
   await ch.click("#chain-queue .cq-seg-online");
   // Mo closes his page: Chainy sees him leave without any other update (grace 30 s).
   await moPage.close();
@@ -621,12 +623,14 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
 
   out("--- 16. v0.9.0: war declared but waiting, chain under 10, chain over, Torn's timer, light mode, settings");
   // Faction 98000: Lumi (Leader). The saved chain view of 2026-12-09: war box "waiting", chain 3, timer 00:05.
-  const lu = await newPage(browser, { catKey: "PPPPPPPPPPPPPPPP", html: FIX("prewar-chain.html"), hash: "#/war/chain", audio: true });
+  // v1.0: every page load starts closed and off. Nothing at all until the member opens it.
+  const lu = await newPage(browser, { catKey: "PPPPPPPPPPPPPPPP", html: FIX("prewar-chain.html"), hash: "#/war/chain", audio: true, closed: true });
+  await lu.waitForTimeout(2500);
+  check((await lu.locator("#chain-queue .cq-body").count()) === 0 && /Off\. Open to start/.test(await seen(lu)), "panel starts closed, says it is off");
+  check((await lu.evaluate(() => window.__gmCount)) === 0, "closed: zero requests");
+  await lu.click("#chain-queue .cq-head");
   await lu.click("text=Accept");
   await waitText(lu, /queued/);
-  await lu.waitForTimeout(1500);
-  check((await lu.locator("#chain-queue .cq-body").count()) === 0, "chain under 10: the panel starts closed");
-  await lu.click("#chain-queue .cq-head");
   t = await waitText(lu, /Chain 3[\s\S]*no war on page/);
   check(/Mode: chain/.test(t) && /no war on page/.test(t), "war declared but not started: normal chain mode");
   check(/Chain 3/.test(t) && (await lu.locator("#chain-queue .cq-body").count()) === 1, "one tap opens it");
@@ -658,30 +662,8 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   check(await lu.evaluate(() => getComputedStyle(document.querySelector("#chain-queue .cq-card")).backgroundColor === "rgb(255, 255, 255)"), "light cards use the light colors");
   await lu.locator("#chain-queue").screenshot({ path: "/tmp/cq-13-light.png" });
   await lu.evaluate(() => document.body.classList.add("dark-mode"));
-  // Settings for this member: sound box mirrors the speaker button, alert sliders, update check.
-  await lu.click("#chain-queue .cq-settings-btn");
-  await waitText(lu, /Sound test/);
-  check(await lu.evaluate(() => document.querySelector("#chain-queue .cq-sound-box").checked), "Activate sound is on, like the speaker button");
-  await lu.click("#chain-queue .cq-sound-box");
-  await lu.waitForTimeout(300);
-  check((await lu.locator("#chain-queue .cq-sound").innerText()) === "🔇" && (await lu.evaluate(() => window.GM_getValue("cq_sound"))) === false, "unticking Activate sound mutes, same as the speaker button");
-  await lu.click("#chain-queue .cq-sound");
-  await lu.waitForTimeout(300);
-  check(await lu.evaluate(() => document.querySelector("#chain-queue .cq-sound-box").checked), "the speaker button ticks the box again");
-  t = await seen(lu);
-  check(/Beep starts at\s*1:10/.test(t) && /Alarm at\s*0:30/.test(t), "sliders start at 1:10 and 0:30");
-  check(/Test beep\s*Test alarm/.test(t) && !/Test beep \(1:10\)/.test(t), "test buttons have no time labels");
-  check(await lu.evaluate(() => { const r = document.querySelector("#chain-queue .cq-range-beepAt"); return r.min === "0" && r.max === "300"; }), "sliders go from 0 to 5 min");
-  await lu.evaluate(() => {
-    const r = document.querySelector("#chain-queue .cq-range-beepAt");
-    r.value = "250";
-    r.dispatchEvent(new Event("input"));
-    r.dispatchEvent(new Event("change"));
-  });
-  await lu.waitForTimeout(300);
-  check((await lu.evaluate(() => window.GM_getValue("cq_beepAt"))) === 250, "beep time saved for this member");
-  const luWait = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await lu.waitForTimeout(200); } return false; };
-  check(await luWait(() => lu.evaluate(() => !!document.querySelector('#chain-queue .cq-card[data-i="0"].cq-turn')), 3000), "with the beep at 4:10, the card already flickers at 3:57");
+  // v1.0: no player settings. The flicker starts at 1:10 for everyone, the update check sits at the bottom of the panel.
+  check((await lu.locator("#chain-queue .cq-range-beepAt, #chain-queue .cq-sound-box").count()) === 0, "no alert sliders, no sound box");
   await lu.click("#chain-queue .cq-check");
   t = await waitText(lu, /latest version/);
   check(/You have the latest version\./.test(t), "Check for updates: up to date");
@@ -777,17 +759,18 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   };
   const vw = await newPage(browser, { catKey: "KKKKKKKKKKKKKKKK", html: FIX("war-rank.html"), audio: true });
   t = await waitText(vw, /Accept/);
-  check(/Keep this page in view/.test(t) && /background tab will NOT warn you/.test(t) && /at your own risk/.test(t) && /Torn staff has not checked or approved it/.test(t), "consent: keep in view, own risk, not approved by Torn");
+  check(/Keep this page in view/.test(t) && /background tab will NOT warn you/.test(t) && /at your own risk/.test(t) && /Approval from Torn staff is pending/.test(t), "consent: keep in view, own risk, not approved by Torn");
   check(/who has the panel open right now/.test(t) && /24 h after each login/.test(t) && /until a leader removes them/.test(t), "consent table: Who's on, 24 h list and saved roles are written");
+  check(/Open the panel to start it/.test(t) && !/sound/i.test(t), "consent: closed panel = off, no word about sound");
   await vw.locator("#chain-queue").screenshot({ path: "/tmp/cq-14-consent.png" });
   await vw.click("text=Accept");
   t = await waitText(vw, /live stream/);
   check(!/Keep this page in view\. Tab away/.test(t), "live panel: no reminder line (v0.9.8)");
   await vw.waitForTimeout(3500);
-  // Control: while looking, the same page changes do send and do sound.
-  const c0 = vw.sent.length, ct0 = await tones(vw);
+  // Control: while looking, the same page changes are sent.
+  const c0 = vw.sent.length;
   for (let i = 0; i < 8; i++) { await churn(vw); await vw.waitForTimeout(500); }
-  check(vw.sent.length > c0 && (await tones(vw)) > ct0, "control: while looking, the same changes are sent and the alarm sounds");
+  check(vw.sent.length > c0 && (await tones(vw)) === 0, "control: while looking, the same changes are sent (and no sound, v1.0)");
   // Hide right after a change: what was read but not sent yet is thrown away.
   await churn(vw);
   await vw.waitForTimeout(300);
@@ -847,6 +830,7 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
   await oc.setContent(FIX("war-rank.html"));
   await oc.evaluate(() => window.GM_setValue("cq_consent", "accepted"));
   await oc.addScriptTag({ content: SCRIPT });
+  await openPanel(oc);
   t = await waitText(oc, /The terms changed/);
   check(/The terms changed\. Please read them again/.test(t) && total(oc) === 0, "a member who said yes to the old text is asked again, nothing is sent before");
   await oc.close();
@@ -884,9 +868,9 @@ const { newPage, text, seen, waitText, api } = makeHarness({ script: SCRIPT, log
       const a = document.querySelector("#chain-queue .cq-cards"), c = document.querySelector("#chain-queue .cq-copy");
       if (!a || !c) return "missing";
       const after = !!(a.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING);
-      // Nothing seen after it but a flash message (the debug line is hidden).
+      // Nothing seen after it but a flash message and the version footer (v1.0; the debug line is hidden).
       let n = c.nextElementSibling;
-      while (n && (n.hidden || n.classList.contains("cq-flash"))) n = n.nextElementSibling;
+      while (n && (n.hidden || n.classList.contains("cq-flash") || n.classList.contains("cq-foot"))) n = n.nextElementSibling;
       return after && !n ? "last" : "not last (" + (n && n.className) + ")";
     });
     check(order === "last", "Full control: Copy queue comes after the cards, last of the section (" + order + ")");

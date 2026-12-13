@@ -150,3 +150,17 @@ describe("chain view, war declared but not started (saved 2026-12-09)", () => {
     expect(Readers.attacks(doc, sel).length).toBeGreaterThan(0);
   });
 });
+
+describe("war over (saved 2026-12-13, war won)", () => {
+  // A finished war box has no state class: only WINNER / LOSER text. v0.9.8 read it as a war that never ended.
+  const html = readFileSync(new URL("../../test-e2e/fixtures/postwar-rank.html", import.meta.url), "utf8");
+  it("WINNER / LOSER: no war", () => {
+    const doc = parseHTML(html).document;
+    expect(doc.querySelector(sel.warBox)).not.toBe(null);
+    expect(Readers.war(doc, sel)).toBe(false);
+  });
+  it("same box during the war (no WINNER / LOSER yet): war on", () => {
+    const doc = parseHTML(html.replace(/<span class="resultText___[^"]*">[A-Z]+<\/span>/g, "")).document;
+    expect(Readers.war(doc, sel)).toBe(true);
+  });
+});
